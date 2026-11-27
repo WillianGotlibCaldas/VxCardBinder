@@ -10,13 +10,18 @@ Definida em 2026-11-27.
 > As coleções e imagens que não forem encontradas em português (pt-BR)
 > são substituídas pela versão em inglês (en-US).
 
-Ordem de preferência dos idiomas da fonte (TCGdex):
+Ordem de preferência das fontes (código gravado na coluna `language`):
 
-| Prioridade | Código TCGdex | Conteúdo |
-|---|---|---|
-| 1 | `pt-br` | TCG Pocket em português |
-| 2 | `pt` | TCG físico em português |
-| 3 | `en` | Inglês (reserva) |
+| Prioridade | Código | Fonte | Conteúdo |
+|---|---|---|---|
+| 1 | `pt-br` | TCGdex | TCG Pocket em português, com imagens |
+| 2 | `pt-pocketdb` | [pokemon-tcg-pocket-database](https://github.com/flibustier/pokemon-tcg-pocket-database) (MIT) | TCG Pocket em português, mais completo, sem imagens |
+| 3 | `pt` | TCGdex | TCG físico em português |
+| 4 | `en` | TCGdex | Inglês (reserva) |
+
+Fontes em português vêm antes do inglês. Entre duas fontes em português,
+vem antes a que tem imagens. Uma fonte nova deve gerar ids no formato do
+TCGdex (`A1-001`, `P-A-001`) para a mesma carta ser reconhecida entre fontes.
 
 Como a regra é aplicada:
 
@@ -29,6 +34,7 @@ Como a regra é aplicada:
    idioma que tenha. Se a imagem em português existe na fonte mas não abre
    (erro 404), tenta-se a mesma imagem em inglês.
 5. **Identificação**: carta exibida em inglês recebe o selo `EN` na grade.
+   Fontes cujo código começa com `pt` não recebem selo.
 
 Onde fica no código:
 

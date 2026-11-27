@@ -30,8 +30,11 @@ public:
                vx::ui::ImageCache *images,
                QWidget *parent = nullptr);
 
-private:
+public slots:
     void reloadCatalog();
+    void showStatus(const QString &message);
+
+private:
     void rebuildSetFilter();
     void applySetFilter();
     void updateCount();

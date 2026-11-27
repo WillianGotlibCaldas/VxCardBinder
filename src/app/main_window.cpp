@@ -63,11 +63,14 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     connect(sync, &vx::services::CatalogSyncService::catalogChanged, this, &MainWindow::reloadCatalog);
     connect(sync, &vx::services::CatalogSyncService::raritiesUpdated, m_model, &vx::ui::CardListModel::applyRarity);
     connect(sync, &vx::services::CatalogSyncService::raritiesChecked, m_model, &vx::ui::CardListModel::markRaritiesChecked);
-    connect(sync, &vx::services::CatalogSyncService::statusChanged, this, [this](const QString &message) {
-        statusBar()->showMessage(message);
-    });
+    connect(sync, &vx::services::CatalogSyncService::statusChanged, this, &MainWindow::showStatus);
 
     reloadCatalog();
+}
+
+void MainWindow::showStatus(const QString &message)
+{
+    statusBar()->showMessage(message);
 }
 
 void MainWindow::reloadCatalog()
