@@ -1,0 +1,77 @@
+#include "main_menu.h"
+
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPushButton>
+#include <QVBoxLayout>
+
+namespace {
+
+// Botão grande do menu: título em destaque e uma linha de descrição
+QPushButton *makeEntry(const QString &title, const QString &description, QWidget *parent)
+{
+    auto *button = new QPushButton(parent);
+    button->setObjectName(QStringLiteral("menuEntry"));
+    button->setCursor(Qt::PointingHandCursor);
+    button->setMinimumSize(280, 180);
+    button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    button->setMaximumSize(420, 260);
+
+    auto *layout = new QVBoxLayout(button);
+    layout->setContentsMargins(24, 24, 24, 24);
+    layout->setSpacing(8);
+
+    auto *titleLabel = new QLabel(title, button);
+    QFont titleFont = titleLabel->font();
+    titleFont.setPointSize(titleFont.pointSize() + 10);
+    titleFont.setBold(true);
+    titleLabel->setFont(titleFont);
+    titleLabel->setAlignment(Qt::AlignCenter);
+
+    auto *descriptionLabel = new QLabel(description, button);
+    descriptionLabel->setAlignment(Qt::AlignCenter);
+    descriptionLabel->setWordWrap(true);
+
+    // Os rótulos não roubam o clique do botão
+    titleLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
+    descriptionLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
+
+    layout->addStretch();
+    layout->addWidget(titleLabel);
+    layout->addWidget(descriptionLabel);
+    layout->addStretch();
+    return button;
+}
+
+} // namespace
+
+MainMenu::MainMenu(QWidget *parent)
+    : QWidget(parent)
+{
+    auto *heading = new QLabel(QStringLiteral("VxCardBinder"), this);
+    QFont headingFont = heading->font();
+    headingFont.setPointSize(headingFont.pointSize() + 16);
+    headingFont.setBold(true);
+    heading->setFont(headingFont);
+    heading->setAlignment(Qt::AlignCenter);
+
+    QPushButton *collection = makeEntry(tr("Coleção"), tr("Veja e organize as cartas do catálogo."), this);
+    QPushButton *deck = makeEntry(tr("Deck"), tr("Monte e gerencie os seus decks."), this);
+    connect(collection, &QPushButton::clicked, this, &MainMenu::collectionRequested);
+    connect(deck, &QPushButton::clicked, this, &MainMenu::deckRequested);
+
+    auto *entries = new QHBoxLayout;
+    entries->setSpacing(32);
+    entries->addStretch();
+    entries->addWidget(collection);
+    entries->addWidget(deck);
+    entries->addStretch();
+
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(48, 48, 48, 48);
+    layout->setSpacing(48);
+    layout->addStretch();
+    layout->addWidget(heading);
+    layout->addLayout(entries);
+    layout->addStretch(2);
+}

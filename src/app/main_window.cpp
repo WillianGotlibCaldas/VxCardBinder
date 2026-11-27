@@ -1,5 +1,6 @@
 #include "main_window.h"
 
+#include "main_menu.h"
 #include "services/catalog_sync_service.h"
 #include "storage/catalog_repository.h"
 #include "ui/card_delegate.h"
@@ -12,10 +13,12 @@
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QSortFilterProxyModel>
+#include <QStackedWidget>
 #include <QStandardItemModel>
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
+#include <QVBoxLayout>
 
 MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
                        vx::services::CatalogSyncService *sync,
@@ -23,6 +26,11 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
                        QWidget *parent)
     : QMainWindow(parent)
     , m_repository(repository)
+    , m_pages(new QStackedWidget(this))
+    , m_mainMenu(new MainMenu(this))
+    , m_deckPage(nullptr)
+    , m_navigationBar(nullptr)
+    , m_filterBar(nullptr)
     , m_model(new vx::ui::CardListModel(this))
     , m_proxy(new QSortFilterProxyModel(this))
     , m_view(new QListView(this))
@@ -37,12 +45,17 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     m_proxy->setSourceModel(m_model);
     m_proxy->setFilterRole(vx::ui::CardListModel::SetKeyRole);
 
-    QToolBar *toolbar = addToolBar(tr("Filtros"));
-    toolbar->setMovable(false);
-    toolbar->addWidget(new QLabel(tr("Coleção: "), this));
+    // Navegação: volta ao menu principal a partir de qualquer área
+    m_navigationBar = addToolBar(tr("Navegação"));
+    m_navigationBar->setMovable(false);
+    m_navigationBar->addAction(tr("Menu principal"), this, &MainWindow::showMainMenu);
+
+    m_filterBar = addToolBar(tr("Filtros"));
+    m_filterBar->setMovable(false);
+    m_filterBar->addWidget(new QLabel(tr("Coleção: "), this));
     m_setFilter->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     m_setFilter->setMaxVisibleItems(30);
-    toolbar->addWidget(m_setFilter);
+    m_filterBar->addWidget(m_setFilter);
     connect(m_setFilter, &QComboBox::currentIndexChanged, this, &MainWindow::applySetFilter);
 
     // Grade de cartas: células de tamanho fixo que se reorganizam com a largura
@@ -58,7 +71,15 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     m_view->setMouseTracking(true);
     m_view->setItemDelegate(new vx::ui::CardDelegate(images, m_view));
     m_view->setModel(m_proxy);
-    setCentralWidget(m_view);
+
+    // Páginas: menu principal, Coleção (grade) e Deck
+    m_deckPage = createDeckPage();
+    m_pages->addWidget(m_mainMenu);
+    m_pages->addWidget(m_view);
+    m_pages->addWidget(m_deckPage);
+    setCentralWidget(m_pages);
+    connect(m_mainMenu, &MainMenu::collectionRequested, this, &MainWindow::showCollection);
+    connect(m_mainMenu, &MainMenu::deckRequested, this, &MainWindow::showDeck);
 
     statusBar()->addPermanentWidget(m_countLabel);
 
@@ -78,11 +99,61 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     connect(m_proxy, &QAbstractItemModel::rowsInserted, this, &MainWindow::scheduleVisibleCards);
 
     reloadCatalog();
+    showMainMenu();
 }
 
 void MainWindow::showStatus(const QString &message)
 {
     statusBar()->showMessage(message);
+}
+
+void MainWindow::showMainMenu()
+{
+    m_pages->setCurrentWidget(m_mainMenu);
+    updateNavigation();
+}
+
+void MainWindow::showCollection()
+{
+    m_pages->setCurrentWidget(m_view);
+    updateNavigation();
+    scheduleVisibleCards();
+}
+
+void MainWindow::showDeck()
+{
+    m_pages->setCurrentWidget(m_deckPage);
+    updateNavigation();
+}
+
+void MainWindow::updateNavigation()
+{
+    QWidget *current = m_pages->currentWidget();
+    m_navigationBar->setVisible(current != m_mainMenu);
+    m_filterBar->setVisible(current == m_view);
+    m_countLabel->setVisible(current == m_view);
+}
+
+QWidget *MainWindow::createDeckPage()
+{
+    // Página provisória: a montagem de decks ainda não existe
+    auto *page = new QWidget(this);
+    auto *title = new QLabel(tr("Deck"), page);
+    QFont titleFont = title->font();
+    titleFont.setPointSize(titleFont.pointSize() + 10);
+    titleFont.setBold(true);
+    title->setFont(titleFont);
+    title->setAlignment(Qt::AlignCenter);
+
+    auto *message = new QLabel(tr("A montagem de decks chega em breve."), page);
+    message->setAlignment(Qt::AlignCenter);
+
+    auto *layout = new QVBoxLayout(page);
+    layout->addStretch();
+    layout->addWidget(title);
+    layout->addWidget(message);
+    layout->addStretch();
+    return page;
 }
 
 void MainWindow::scheduleVisibleCards()
@@ -92,6 +163,10 @@ void MainWindow::scheduleVisibleCards()
 
 void MainWindow::emitVisibleCards()
 {
+    // Só a Coleção mostra cartas; fora dela não há o que priorizar
+    if (m_pages->currentWidget() != m_view)
+        return;
+
     const int rows = m_proxy->rowCount();
     if (rows == 0)
         return;
