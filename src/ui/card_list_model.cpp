@@ -29,6 +29,8 @@ QVariant CardListModel::data(const QModelIndex &index, int role) const
     }
     case CardIdRole:
         return entry.card.id;
+    case SetKeyRole:
+        return domain::catalogKey(entry.card.language, entry.card.setId);
     case SetNameRole:
         return entry.setName;
     case NumberRole:
@@ -54,30 +56,49 @@ void CardListModel::setEntries(QList<domain::CatalogEntry> entries)
 
 void CardListModel::rebuildIndex()
 {
-    m_rowById.clear();
+    m_rowByKey.clear();
     m_rowsByImage.clear();
+    m_rowByKey.reserve(m_entries.size());
     for (int row = 0; row < m_entries.size(); ++row) {
         const domain::Card &card = m_entries.at(row).card;
-        m_rowById.insert(card.id, row);
+        m_rowByKey.insert(domain::catalogKey(card.language, card.id), row);
         if (!card.imageUrl.isEmpty())
             m_rowsByImage.insert(card.imageUrl, row);
     }
 }
 
-void CardListModel::applyDetails(const QList<domain::Card> &cards)
+void CardListModel::applyRarity(const QString &language, const QString &rarity, const QStringList &cardIds)
 {
-    for (const domain::Card &detail : cards) {
-        const auto it = m_rowById.constFind(detail.id);
-        if (it == m_rowById.cend())
+    int first = -1;
+    int last = -1;
+    for (const QString &id : cardIds) {
+        const auto it = m_rowByKey.constFind(domain::catalogKey(language, id));
+        if (it == m_rowByKey.cend())
             continue;
         domain::Card &card = m_entries[*it].card;
-        card.rarity = detail.rarity;
-        card.category = detail.category;
-        card.illustrator = detail.illustrator;
+        card.rarity = rarity;
         card.detailsLoaded = true;
-        const QModelIndex changed = index(*it);
-        emit dataChanged(changed, changed, {RarityRole, DetailsLoadedRole, Qt::ToolTipRole});
+        first = first < 0 ? *it : qMin(first, *it);
+        last = qMax(last, *it);
     }
+    if (first >= 0)
+        emit dataChanged(index(first), index(last), {RarityRole, DetailsLoadedRole});
+}
+
+void CardListModel::markRaritiesChecked(const QString &language)
+{
+    int first = -1;
+    int last = -1;
+    for (int row = 0; row < m_entries.size(); ++row) {
+        domain::Card &card = m_entries[row].card;
+        if (card.language != language || card.detailsLoaded)
+            continue;
+        card.detailsLoaded = true;
+        first = first < 0 ? row : first;
+        last = row;
+    }
+    if (first >= 0)
+        emit dataChanged(index(first), index(last), {RarityRole, DetailsLoadedRole});
 }
 
 void CardListModel::notifyImageReady(const QString &imageUrl)

@@ -12,6 +12,7 @@ namespace {
 // Migrações em ordem. A posição + 1 é a versão do esquema.
 const QStringList kMigrations = {
     QStringLiteral(":/vx/storage/migrations/001_inicial.sql"),
+    QStringLiteral(":/vx/storage/migrations/002_idioma.sql"),
 };
 
 void setError(QString *error, const QString &message)
@@ -64,12 +65,24 @@ bool Database::open(const QString &filePath, QString *error)
     {
         // Escopo próprio: um comando ainda aberto impediria o commit da migração.
         QSqlQuery query(db);
-        query.exec(QStringLiteral("PRAGMA foreign_keys = ON"));
         query.exec(QStringLiteral("PRAGMA journal_mode = WAL"));
         query.finish();
     }
 
-    return migrate(error);
+    // Migrações que recriam tabelas exigem chaves estrangeiras desligadas
+    // (só tem efeito fora de transação). A integridade é conferida no fim.
+    QSqlQuery(db).exec(QStringLiteral("PRAGMA foreign_keys = OFF"));
+    const bool migrated = migrate(error);
+    QSqlQuery(db).exec(QStringLiteral("PRAGMA foreign_keys = ON"));
+    if (!migrated)
+        return false;
+
+    QSqlQuery check(db);
+    if (check.exec(QStringLiteral("PRAGMA foreign_key_check")) && check.next()) {
+        setError(error, QStringLiteral("Banco com referências inválidas na tabela %1.").arg(check.value(0).toString()));
+        return false;
+    }
+    return true;
 }
 
 void Database::close()

@@ -14,16 +14,43 @@ namespace {
 
 const QString kApiBase = QStringLiteral("https://api.tcgdex.net/v2/");
 
-bool parseObject(const QByteArray &json, QJsonObject *object, QString *error)
+bool parseDocument(const QByteArray &json, QJsonDocument *doc, QString *error)
 {
     QJsonParseError parseError;
-    const QJsonDocument doc = QJsonDocument::fromJson(json, &parseError);
-    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+    *doc = QJsonDocument::fromJson(json, &parseError);
+    if (parseError.error != QJsonParseError::NoError) {
         if (error)
             *error = QStringLiteral("JSON inválido: %1").arg(parseError.errorString());
         return false;
     }
+    return true;
+}
+
+bool parseObject(const QByteArray &json, QJsonObject *object, QString *error)
+{
+    QJsonDocument doc;
+    if (!parseDocument(json, &doc, error))
+        return false;
+    if (!doc.isObject()) {
+        if (error)
+            *error = QStringLiteral("JSON inválido: objeto esperado.");
+        return false;
+    }
     *object = doc.object();
+    return true;
+}
+
+bool parseArray(const QByteArray &json, QJsonArray *array, QString *error)
+{
+    QJsonDocument doc;
+    if (!parseDocument(json, &doc, error))
+        return false;
+    if (!doc.isArray()) {
+        if (error)
+            *error = QStringLiteral("JSON inválido: lista esperada.");
+        return false;
+    }
+    *array = doc.array();
     return true;
 }
 
@@ -44,21 +71,30 @@ void readSetFields(const QJsonObject &object, domain::CardSet *set)
     set->serieName = serie.value(u"name").toString();
 }
 
+QString encodedId(const QString &id)
+{
+    return QString::fromLatin1(QUrl::toPercentEncoding(id));
+}
+
 } // namespace
 
-TcgdexClient::TcgdexClient(QNetworkAccessManager *network, QString language, QObject *parent)
+TcgdexClient::TcgdexClient(QNetworkAccessManager *network, QObject *parent)
     : QObject(parent)
     , m_network(network)
-    , m_language(std::move(language))
 {
 }
 
-void TcgdexClient::get(const QString &path, std::function<void(QByteArray, QString)> callback)
+void TcgdexClient::get(const QString &language, const QString &path, const QUrlQuery &query,
+                       std::function<void(QByteArray, QString)> callback)
 {
-    QNetworkRequest request(QUrl(kApiBase + m_language + path));
+    QUrl url(kApiBase + language + path);
+    if (!query.isEmpty())
+        url.setQuery(query);
+
+    QNetworkRequest request(url);
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("VxCardBinder"));
     request.setRawHeader("Accept", "application/json");
-    request.setTransferTimeout(30'000);
+    request.setTransferTimeout(60'000);
 
     QNetworkReply *reply = m_network->get(request);
     connect(reply, &QNetworkReply::finished, this, [reply, callback = std::move(callback)] {
@@ -71,80 +107,110 @@ void TcgdexClient::get(const QString &path, std::function<void(QByteArray, QStri
     });
 }
 
-void TcgdexClient::fetchSets(SetsCallback callback)
+void TcgdexClient::fetchSets(const QString &language, SetsCallback callback)
 {
-    get(QStringLiteral("/sets"), [callback = std::move(callback)](const QByteArray &body, const QString &netError) {
-        if (!netError.isEmpty()) {
-            callback({}, netError);
-            return;
-        }
-        QString error;
-        QList<domain::CardSet> sets = parseSetList(body, &error);
-        callback(std::move(sets), error);
-    });
+    get(language, QStringLiteral("/sets"), {},
+        [language, callback = std::move(callback)](const QByteArray &body, const QString &netError) {
+            if (!netError.isEmpty()) {
+                callback({}, netError);
+                return;
+            }
+            QString error;
+            QList<domain::CardSet> sets = parseSetList(body, language, &error);
+            callback(std::move(sets), error);
+        });
 }
 
-void TcgdexClient::fetchSet(const QString &setId, SetCallback callback)
+void TcgdexClient::fetchSet(const QString &language, const QString &setId, SetCallback callback)
 {
-    const QString path = QStringLiteral("/sets/") + QString::fromLatin1(QUrl::toPercentEncoding(setId));
-    get(path, [callback = std::move(callback)](const QByteArray &body, const QString &netError) {
-        if (!netError.isEmpty()) {
-            callback({}, {}, netError);
-            return;
-        }
-        domain::CardSet set;
-        QList<domain::Card> cards;
-        QString error;
-        if (!parseSet(body, &set, &cards, &error)) {
-            callback({}, {}, error);
-            return;
-        }
-        callback(std::move(set), std::move(cards), {});
-    });
+    get(language, QStringLiteral("/sets/") + encodedId(setId), {},
+        [language, callback = std::move(callback)](const QByteArray &body, const QString &netError) {
+            if (!netError.isEmpty()) {
+                callback({}, {}, netError);
+                return;
+            }
+            domain::CardSet set;
+            QList<domain::Card> cards;
+            QString error;
+            if (!parseSet(body, language, &set, &cards, &error)) {
+                callback({}, {}, error);
+                return;
+            }
+            callback(std::move(set), std::move(cards), {});
+        });
 }
 
-void TcgdexClient::fetchCard(const QString &cardId, CardCallback callback)
+void TcgdexClient::fetchCard(const QString &language, const QString &cardId, CardCallback callback)
 {
-    const QString path = QStringLiteral("/cards/") + QString::fromLatin1(QUrl::toPercentEncoding(cardId));
-    get(path, [callback = std::move(callback)](const QByteArray &body, const QString &netError) {
-        if (!netError.isEmpty()) {
-            callback({}, netError);
-            return;
-        }
-        domain::Card card;
-        QString error;
-        if (!parseCard(body, &card, &error)) {
-            callback({}, error);
-            return;
-        }
-        callback(std::move(card), {});
-    });
+    get(language, QStringLiteral("/cards/") + encodedId(cardId), {},
+        [language, callback = std::move(callback)](const QByteArray &body, const QString &netError) {
+            if (!netError.isEmpty()) {
+                callback({}, netError);
+                return;
+            }
+            domain::Card card;
+            QString error;
+            if (!parseCard(body, language, &card, &error)) {
+                callback({}, error);
+                return;
+            }
+            callback(std::move(card), {});
+        });
 }
 
-QList<domain::CardSet> TcgdexClient::parseSetList(const QByteArray &json, QString *error)
+void TcgdexClient::fetchRarities(const QString &language, StringsCallback callback)
+{
+    get(language, QStringLiteral("/rarities"), {},
+        [callback = std::move(callback)](const QByteArray &body, const QString &netError) {
+            if (!netError.isEmpty()) {
+                callback({}, netError);
+                return;
+            }
+            QString error;
+            QStringList values = parseStringList(body, &error);
+            callback(std::move(values), error);
+        });
+}
+
+void TcgdexClient::fetchCardIdsByRarity(const QString &language, const QString &rarity, StringsCallback callback)
+{
+    // "eq:" pede igualdade exata ("Rara Holo" não traz "Rara Holo V")
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("rarity"), QStringLiteral("eq:") + rarity);
+    get(language, QStringLiteral("/cards"), query,
+        [callback = std::move(callback)](const QByteArray &body, const QString &netError) {
+            if (!netError.isEmpty()) {
+                callback({}, netError);
+                return;
+            }
+            QString error;
+            QStringList ids = parseCardIds(body, &error);
+            callback(std::move(ids), error);
+        });
+}
+
+QList<domain::CardSet> TcgdexClient::parseSetList(const QByteArray &json, const QString &language, QString *error)
 {
     QList<domain::CardSet> sets;
-    QJsonParseError parseError;
-    const QJsonDocument doc = QJsonDocument::fromJson(json, &parseError);
-    if (parseError.error != QJsonParseError::NoError || !doc.isArray()) {
-        if (error)
-            *error = QStringLiteral("Lista de coleções inválida: %1").arg(parseError.errorString());
+    QJsonArray array;
+    if (!parseArray(json, &array, error))
         return sets;
-    }
 
     int position = 0;
-    for (const QJsonValue &value : doc.array()) {
+    for (const QJsonValue &value : array) {
         domain::CardSet set;
         readSetFields(value.toObject(), &set);
         if (set.id.isEmpty())
             continue;
+        set.language = language;
         set.position = position++;
         sets << set;
     }
     return sets;
 }
 
-bool TcgdexClient::parseSet(const QByteArray &json, domain::CardSet *set, QList<domain::Card> *cards, QString *error)
+bool TcgdexClient::parseSet(const QByteArray &json, const QString &language,
+                            domain::CardSet *set, QList<domain::Card> *cards, QString *error)
 {
     QJsonObject object;
     if (!parseObject(json, &object, error))
@@ -156,11 +222,13 @@ bool TcgdexClient::parseSet(const QByteArray &json, domain::CardSet *set, QList<
             *error = QStringLiteral("Coleção sem id.");
         return false;
     }
+    set->language = language;
 
     int position = 0;
     for (const QJsonValue &value : object.value(u"cards").toArray()) {
         const QJsonObject item = value.toObject();
         domain::Card card;
+        card.language = language;
         card.id = item.value(u"id").toString();
         card.setId = set->id;
         card.localId = item.value(u"localId").toString();
@@ -173,7 +241,7 @@ bool TcgdexClient::parseSet(const QByteArray &json, domain::CardSet *set, QList<
     return true;
 }
 
-bool TcgdexClient::parseCard(const QByteArray &json, domain::Card *card, QString *error)
+bool TcgdexClient::parseCard(const QByteArray &json, const QString &language, domain::Card *card, QString *error)
 {
     QJsonObject object;
     if (!parseObject(json, &object, error))
@@ -185,6 +253,7 @@ bool TcgdexClient::parseCard(const QByteArray &json, domain::Card *card, QString
             *error = QStringLiteral("Carta sem id.");
         return false;
     }
+    card->language = language;
     card->setId = object.value(u"set").toObject().value(u"id").toString();
     card->localId = object.value(u"localId").toString();
     card->name = object.value(u"name").toString();
@@ -194,6 +263,33 @@ bool TcgdexClient::parseCard(const QByteArray &json, domain::Card *card, QString
     card->illustrator = object.value(u"illustrator").toString();
     card->detailsLoaded = true;
     return true;
+}
+
+QStringList TcgdexClient::parseStringList(const QByteArray &json, QString *error)
+{
+    QStringList values;
+    QJsonArray array;
+    if (!parseArray(json, &array, error))
+        return values;
+    for (const QJsonValue &value : array) {
+        if (value.isString() && !value.toString().isEmpty())
+            values << value.toString();
+    }
+    return values;
+}
+
+QStringList TcgdexClient::parseCardIds(const QByteArray &json, QString *error)
+{
+    QStringList ids;
+    QJsonArray array;
+    if (!parseArray(json, &array, error))
+        return ids;
+    for (const QJsonValue &value : array) {
+        const QString id = value.toObject().value(u"id").toString();
+        if (!id.isEmpty())
+            ids << id;
+    }
+    return ids;
 }
 
 } // namespace vx::catalog_sources

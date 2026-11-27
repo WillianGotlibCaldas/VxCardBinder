@@ -15,4 +15,5 @@ qt_add_resources(vx_storage "vx_storage_migrations"
     PREFIX "/vx/storage"
     FILES
         migrations/001_inicial.sql
+        migrations/002_idioma.sql
 )

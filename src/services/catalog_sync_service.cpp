@@ -12,31 +12,44 @@ namespace vx::services {
 namespace {
 
 constexpr int kMaxParallelSets = 4;
-constexpr int kMaxParallelCards = 8;
-constexpr int kFlushBatchSize = 50;
-constexpr int kFlushIntervalMs = 700;
+constexpr int kMaxParallelRarities = 4;
+constexpr int kMaxAttempts = 3; // falhas de rede são comuns na primeira carga, com muitas requisições
 
 } // namespace
 
 CatalogSyncService::CatalogSyncService(catalog_sources::TcgdexClient *client,
                                        storage::CatalogRepository *repository,
+                                       QStringList languages,
                                        QObject *parent)
     : QObject(parent)
     , m_client(client)
     , m_repository(repository)
+    , m_languages(std::move(languages))
 {
-    m_flushTimer.setInterval(kFlushIntervalMs);
-    connect(&m_flushTimer, &QTimer::timeout, this, &CatalogSyncService::flushDetails);
+}
+
+QString CatalogSyncService::prefix() const
+{
+    return QStringLiteral("[%1] ").arg(m_language);
 }
 
 void CatalogSyncService::start()
 {
-    if (m_running)
+    if (m_running || m_languages.isEmpty())
         return;
     m_running = true;
     m_failures = 0;
-    emit statusChanged(tr("Buscando coleções no TCGdex..."));
-    m_client->fetchSets([this](const QList<domain::CardSet> &sets, const QString &error) {
+    m_languageIndex = 0;
+    startLanguage();
+}
+
+void CatalogSyncService::startLanguage()
+{
+    m_language = m_languages.at(m_languageIndex);
+    m_setsSaved = 0;
+    m_attempts.clear();
+    emit statusChanged(prefix() + tr("Buscando coleções no TCGdex..."));
+    m_client->fetchSets(m_language, [this](const QList<domain::CardSet> &sets, const QString &error) {
         onSetsFetched(sets, error);
     });
 }
@@ -44,23 +57,29 @@ void CatalogSyncService::start()
 void CatalogSyncService::onSetsFetched(const QList<domain::CardSet> &sets, const QString &error)
 {
     if (!error.isEmpty()) {
-        finish(false, tr("Não foi possível buscar as coleções: %1").arg(error));
+        ++m_failures;
+        qCWarning(lcSync) << m_language << "falha na lista de coleções" << error;
+        nextLanguage();
         return;
     }
     if (!m_repository->upsertSets(sets)) {
-        finish(false, tr("Erro ao gravar coleções: %1").arg(m_repository->lastError()));
+        ++m_failures;
+        qCWarning(lcSync) << m_language << "falha ao gravar coleções" << m_repository->lastError();
+        nextLanguage();
         return;
     }
 
-    m_pendingSets.clear();
     m_setPositions.clear();
-    for (const domain::CardSet &set : sets) {
-        m_pendingSets << set.id;
+    for (const domain::CardSet &set : sets)
         m_setPositions.insert(set.id, set.position);
-    }
-    m_setsTotal = static_cast<int>(sets.size());
+
+    m_pendingSets = m_repository->setsNeedingCardSync(m_language);
+    m_setsTotal = static_cast<int>(m_pendingSets.size());
     m_setsDone = 0;
-    pumpSets();
+    if (m_pendingSets.isEmpty())
+        startRarities();
+    else
+        pumpSets();
 }
 
 void CatalogSyncService::pumpSets()
@@ -68,95 +87,127 @@ void CatalogSyncService::pumpSets()
     while (m_inFlight < kMaxParallelSets && !m_pendingSets.isEmpty()) {
         const QString setId = m_pendingSets.takeFirst();
         ++m_inFlight;
-        m_client->fetchSet(setId, [this, setId](domain::CardSet set, const QList<domain::Card> &cards, const QString &error) {
+        m_client->fetchSet(m_language, setId,
+                           [this, setId](domain::CardSet set, const QList<domain::Card> &cards, const QString &error) {
             --m_inFlight;
+            if (!error.isEmpty() && ++m_attempts[setId] < kMaxAttempts) {
+                qCInfo(lcSync) << m_language << "nova tentativa da coleção" << setId << error;
+                m_pendingSets.append(setId);
+                pumpSets();
+                return;
+            }
             ++m_setsDone;
             if (!error.isEmpty()) {
                 ++m_failures;
-                qCWarning(lcSync) << "Falha na coleção" << setId << error;
+                qCWarning(lcSync) << m_language << "falha na coleção" << setId << error;
             } else {
                 set.position = m_setPositions.value(set.id);
-                if (!m_repository->upsertSets({set}) || !m_repository->upsertCardStubs(cards)) {
+                if (m_repository->saveSetCards(set, cards)) {
+                    ++m_setsSaved;
+                } else {
                     ++m_failures;
-                    qCWarning(lcSync) << "Falha ao gravar coleção" << setId << m_repository->lastError();
+                    qCWarning(lcSync) << m_language << "falha ao gravar coleção" << setId << m_repository->lastError();
                 }
             }
-            emit statusChanged(tr("Coleções: %1 de %2").arg(m_setsDone).arg(m_setsTotal));
+            emit statusChanged(prefix() + tr("Coleções: %1 de %2").arg(m_setsDone).arg(m_setsTotal));
 
-            if (m_inFlight == 0 && m_pendingSets.isEmpty()) {
-                emit catalogChanged();
-                startDetails();
-            } else {
+            if (m_inFlight == 0 && m_pendingSets.isEmpty())
+                startRarities();
+            else
                 pumpSets();
-            }
         });
     }
 }
 
-void CatalogSyncService::startDetails()
+void CatalogSyncService::startRarities()
 {
-    m_pendingCards = m_repository->cardIdsMissingDetails();
-    m_cardsTotal = static_cast<int>(m_pendingCards.size());
-    m_cardsDone = 0;
-    if (m_pendingCards.isEmpty()) {
-        finish(m_failures == 0, tr("Catálogo atualizado."));
+    if (m_setsSaved > 0)
+        emit catalogChanged();
+
+    if (m_repository->countCardsMissingRarity(m_language) == 0) {
+        nextLanguage();
         return;
     }
-    m_flushTimer.start();
-    pumpDetails();
+
+    emit statusChanged(prefix() + tr("Buscando raridades..."));
+    m_client->fetchRarities(m_language, [this](const QStringList &rarities, const QString &error) {
+        if (!error.isEmpty()) {
+            ++m_failures;
+            qCWarning(lcSync) << m_language << "falha na lista de raridades" << error;
+            nextLanguage();
+            return;
+        }
+        m_pendingRarities = rarities;
+        m_raritiesTotal = static_cast<int>(rarities.size());
+        m_raritiesDone = 0;
+        m_rarityFailures = 0;
+        if (m_pendingRarities.isEmpty())
+            nextLanguage();
+        else
+            pumpRarities();
+    });
 }
 
-void CatalogSyncService::pumpDetails()
+void CatalogSyncService::pumpRarities()
 {
-    while (m_inFlight < kMaxParallelCards && !m_pendingCards.isEmpty()) {
-        const QString cardId = m_pendingCards.takeFirst();
+    while (m_inFlight < kMaxParallelRarities && !m_pendingRarities.isEmpty()) {
+        const QString rarity = m_pendingRarities.takeFirst();
         ++m_inFlight;
-        m_client->fetchCard(cardId, [this, cardId](const domain::Card &card, const QString &error) {
+        m_client->fetchCardIdsByRarity(m_language, rarity, [this, rarity](const QStringList &ids, const QString &error) {
             --m_inFlight;
-            ++m_cardsDone;
-            if (!error.isEmpty()) {
-                ++m_failures;
-                qCWarning(lcSync) << "Falha na carta" << cardId << error;
-            } else {
-                m_detailBuffer << card;
-                if (m_detailBuffer.size() >= kFlushBatchSize)
-                    flushDetails();
+            const QString attemptKey = QStringLiteral("rarity:") + rarity;
+            if (!error.isEmpty() && ++m_attempts[attemptKey] < kMaxAttempts) {
+                qCInfo(lcSync) << m_language << "nova tentativa da raridade" << rarity << error;
+                m_pendingRarities.append(rarity);
+                pumpRarities();
+                return;
             }
+            ++m_raritiesDone;
+            if (!error.isEmpty()) {
+                ++m_rarityFailures;
+                qCWarning(lcSync) << m_language << "falha na raridade" << rarity << error;
+            } else if (!ids.isEmpty()) {
+                // "None" é como a fonte marca carta sem raridade
+                const QString stored = rarity == u"None" ? QString() : rarity;
+                if (m_repository->updateRarity(m_language, stored, ids)) {
+                    emit raritiesUpdated(m_language, stored, ids);
+                } else {
+                    ++m_rarityFailures;
+                    qCWarning(lcSync) << m_language << "falha ao gravar raridade" << rarity << m_repository->lastError();
+                }
+            }
+            emit statusChanged(prefix() + tr("Raridades: %1 de %2").arg(m_raritiesDone).arg(m_raritiesTotal));
 
-            if (m_inFlight == 0 && m_pendingCards.isEmpty()) {
-                flushDetails();
-                m_flushTimer.stop();
-                const QString summary = m_failures == 0
-                    ? tr("Catálogo atualizado: %1 cartas.").arg(m_cardsTotal)
-                    : tr("Catálogo atualizado com %1 falha(s). Tente de novo na próxima abertura.").arg(m_failures);
-                finish(m_failures == 0, summary);
+            if (m_inFlight == 0 && m_pendingRarities.isEmpty()) {
+                // Só marca o restante como "sem raridade" se todas as consultas deram certo
+                if (m_rarityFailures == 0 && m_repository->markRaritiesChecked(m_language))
+                    emit raritiesChecked(m_language);
+                m_failures += m_rarityFailures;
+                nextLanguage();
             } else {
-                pumpDetails();
+                pumpRarities();
             }
         });
     }
 }
 
-void CatalogSyncService::flushDetails()
+void CatalogSyncService::nextLanguage()
 {
-    if (m_detailBuffer.isEmpty())
-        return;
-    const QList<domain::Card> batch = std::exchange(m_detailBuffer, {});
-    if (!m_repository->updateCardDetails(batch)) {
-        m_failures += static_cast<int>(batch.size());
-        qCWarning(lcSync) << "Falha ao gravar detalhes" << m_repository->lastError();
-        return;
-    }
-    emit cardDetailsUpdated(batch);
-    emit statusChanged(tr("Detalhes das cartas: %1 de %2").arg(m_cardsDone).arg(m_cardsTotal));
+    ++m_languageIndex;
+    if (m_languageIndex < m_languages.size())
+        startLanguage();
+    else
+        finish();
 }
 
-void CatalogSyncService::finish(bool ok, const QString &summary)
+void CatalogSyncService::finish()
 {
     m_running = false;
-    m_flushTimer.stop();
+    const QString summary = m_failures == 0
+        ? tr("Catálogo atualizado.")
+        : tr("Catálogo atualizado com %1 falha(s). Tente de novo na próxima abertura.").arg(m_failures);
     emit statusChanged(summary);
-    emit finished(ok, summary);
+    emit finished(m_failures == 0, summary);
 }
 
 } // namespace vx::services

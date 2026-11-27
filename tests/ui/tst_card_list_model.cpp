@@ -5,6 +5,22 @@
 
 using vx::ui::CardListModel;
 
+namespace {
+
+vx::domain::CatalogEntry makeEntry(const QString &language, const QString &id)
+{
+    vx::domain::CatalogEntry entry;
+    entry.card.language = language;
+    entry.card.id = id;
+    entry.card.setId = QStringLiteral("X1");
+    entry.card.localId = QStringLiteral("001");
+    entry.setName = QStringLiteral("Coleção");
+    entry.setOfficialCount = 10;
+    return entry;
+}
+
+} // namespace
+
 class TestCardListModel : public QObject
 {
     Q_OBJECT
@@ -14,30 +30,35 @@ private slots:
     {
         QCOMPARE(CardListModel::formatNumber(QStringLiteral("001"), 226), QStringLiteral("001/226"));
         QCOMPARE(CardListModel::formatNumber(QStringLiteral("001"), 69), QStringLiteral("001/069"));
+        QCOMPARE(CardListModel::formatNumber(QStringLiteral("1"), 102), QStringLiteral("1/102"));
         QCOMPARE(CardListModel::formatNumber(QStringLiteral("007"), 0), QStringLiteral("007"));
     }
 
-    void applyDetailsUpdatesRarity()
+    void applyRarityOnlyTouchesLanguage()
     {
-        vx::domain::CatalogEntry entry;
-        entry.card.id = QStringLiteral("X1-001");
-        entry.card.localId = QStringLiteral("001");
-        entry.setName = QStringLiteral("Coleção");
-        entry.setOfficialCount = 10;
-
         CardListModel model;
-        model.setEntries({entry});
+        model.setEntries({makeEntry(QStringLiteral("pt"), QStringLiteral("X1-001")),
+                          makeEntry(QStringLiteral("en"), QStringLiteral("X1-001"))});
         QSignalSpy spy(&model, &CardListModel::dataChanged);
 
-        vx::domain::Card detail = entry.card;
-        detail.rarity = QStringLiteral("Rara");
-        model.applyDetails({detail});
+        model.applyRarity(QStringLiteral("pt"), QStringLiteral("Rara"), {QStringLiteral("X1-001")});
 
         QCOMPARE(spy.count(), 1);
-        const QModelIndex index = model.index(0);
-        QCOMPARE(index.data(CardListModel::RarityRole).toString(), QStringLiteral("Rara"));
-        QCOMPARE(index.data(CardListModel::NumberRole).toString(), QStringLiteral("001/010"));
-        QVERIFY(index.data(CardListModel::DetailsLoadedRole).toBool());
+        QCOMPARE(model.index(0).data(CardListModel::RarityRole).toString(), QStringLiteral("Rara"));
+        QVERIFY(model.index(0).data(CardListModel::DetailsLoadedRole).toBool());
+        QVERIFY(model.index(1).data(CardListModel::RarityRole).toString().isEmpty());
+        QVERIFY(!model.index(1).data(CardListModel::DetailsLoadedRole).toBool());
+        QCOMPARE(model.index(0).data(CardListModel::SetKeyRole).toString(), QStringLiteral("pt/X1"));
+    }
+
+    void markRaritiesChecked()
+    {
+        CardListModel model;
+        model.setEntries({makeEntry(QStringLiteral("pt"), QStringLiteral("X1-001")),
+                          makeEntry(QStringLiteral("en"), QStringLiteral("X1-001"))});
+        model.markRaritiesChecked(QStringLiteral("en"));
+        QVERIFY(!model.index(0).data(CardListModel::DetailsLoadedRole).toBool());
+        QVERIFY(model.index(1).data(CardListModel::DetailsLoadedRole).toBool());
     }
 };
 

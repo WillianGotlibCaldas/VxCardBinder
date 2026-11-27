@@ -28,8 +28,10 @@ int main(int argc, char *argv[])
 
     QNetworkAccessManager network;
     vx::storage::CatalogRepository repository(database.connection());
-    vx::catalog_sources::TcgdexClient tcgdex(&network, QStringLiteral("pt-br"));
-    vx::services::CatalogSyncService sync(&tcgdex, &repository);
+    vx::catalog_sources::TcgdexClient tcgdex(&network);
+    // pt-br: TCG Pocket; pt: TCG físico em português
+    vx::services::CatalogSyncService sync(&tcgdex, &repository,
+                                          {QStringLiteral("pt-br"), QStringLiteral("pt")});
     vx::ui::ImageCache images(&network, vx::foundation::imageCacheDir());
 
     MainWindow window(&repository, &sync, &images);

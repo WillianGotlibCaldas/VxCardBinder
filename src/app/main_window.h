@@ -2,8 +2,10 @@
 
 #include <QMainWindow>
 
-class QListView;
+class QComboBox;
 class QLabel;
+class QListView;
+class QSortFilterProxyModel;
 
 namespace vx::services {
 class CatalogSyncService;
@@ -16,7 +18,8 @@ class CardListModel;
 class ImageCache;
 }
 
-// Janela principal do VxCardBinder: grade com todas as cartas do catálogo.
+// Janela principal do VxCardBinder: grade com as cartas do catálogo,
+// filtrável por coleção.
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -29,10 +32,14 @@ public:
 
 private:
     void reloadCatalog();
+    void rebuildSetFilter();
+    void applySetFilter();
     void updateCount();
 
     vx::storage::CatalogRepository *m_repository;
     vx::ui::CardListModel *m_model;
+    QSortFilterProxyModel *m_proxy;
     QListView *m_view;
+    QComboBox *m_setFilter;
     QLabel *m_countLabel;
 };

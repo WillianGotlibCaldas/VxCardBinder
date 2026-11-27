@@ -5,7 +5,6 @@
 #include <QHash>
 #include <QObject>
 #include <QStringList>
-#include <QTimer>
 
 namespace vx::catalog_sources {
 class TcgdexClient;
@@ -16,10 +15,10 @@ class CatalogRepository;
 
 namespace vx::services {
 
-// Baixa o catálogo da fonte e grava no banco.
-// Fase 1: lista de coleções e cartas de cada coleção (poucas requisições).
-// Fase 2: detalhes de cada carta ainda sem raridade (uma requisição por carta).
-// Na próxima abertura só a fase 1 se repete; a fase 2 baixa apenas o que falta.
+// Baixa o catálogo da fonte e grava no banco, um idioma por vez.
+// Fase 1: lista de coleções; cartas só das coleções novas ou alteradas.
+// Fase 2: raridades em lote (uma requisição por raridade), só se faltar alguma.
+// Numa abertura sem novidades, custa uma requisição por idioma.
 class CatalogSyncService : public QObject
 {
     Q_OBJECT
@@ -27,6 +26,7 @@ class CatalogSyncService : public QObject
 public:
     CatalogSyncService(catalog_sources::TcgdexClient *client,
                        storage::CatalogRepository *repository,
+                       QStringList languages,
                        QObject *parent = nullptr);
 
     bool isRunning() const { return m_running; }
@@ -36,35 +36,42 @@ public slots:
 
 signals:
     void statusChanged(const QString &message);
-    void catalogChanged();                                          // coleções/cartas novas no banco
-    void cardDetailsUpdated(const QList<vx::domain::Card> &cards); // raridade gravada
+    void catalogChanged(); // coleções/cartas novas no banco
+    void raritiesUpdated(const QString &language, const QString &rarity, const QStringList &cardIds);
+    void raritiesChecked(const QString &language); // demais cartas do idioma ficam sem raridade
     void finished(bool ok, const QString &summary);
 
 private:
+    void startLanguage();
     void onSetsFetched(const QList<domain::CardSet> &sets, const QString &error);
     void pumpSets();
-    void startDetails();
-    void pumpDetails();
-    void flushDetails();
-    void finish(bool ok, const QString &summary);
+    void startRarities();
+    void pumpRarities();
+    void nextLanguage();
+    void finish();
+    QString prefix() const;
 
     catalog_sources::TcgdexClient *m_client;
     storage::CatalogRepository *m_repository;
+    QStringList m_languages;
 
     bool m_running = false;
+    int m_languageIndex = 0;
+    QString m_language;
     int m_inFlight = 0;
     int m_failures = 0;
+    int m_rarityFailures = 0;
+    QHash<QString, int> m_attempts; // tentativas com falha por coleção/raridade
 
     QStringList m_pendingSets;
     QHash<QString, int> m_setPositions;
     int m_setsTotal = 0;
     int m_setsDone = 0;
+    int m_setsSaved = 0;
 
-    QStringList m_pendingCards;
-    QList<domain::Card> m_detailBuffer;
-    QTimer m_flushTimer;
-    int m_cardsTotal = 0;
-    int m_cardsDone = 0;
+    QStringList m_pendingRarities;
+    int m_raritiesTotal = 0;
+    int m_raritiesDone = 0;
 };
 
 } // namespace vx::services

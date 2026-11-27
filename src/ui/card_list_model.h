@@ -5,6 +5,7 @@
 #include <QAbstractListModel>
 #include <QHash>
 #include <QMultiHash>
+#include <QStringList>
 
 namespace vx::ui {
 
@@ -16,6 +17,7 @@ class CardListModel : public QAbstractListModel
 public:
     enum Role {
         CardIdRole = Qt::UserRole + 1,
+        SetKeyRole, // catalogKey(idioma, coleção), usado no filtro
         SetNameRole,
         NumberRole,
         RarityRole,
@@ -29,7 +31,8 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
 
     void setEntries(QList<domain::CatalogEntry> entries);
-    void applyDetails(const QList<domain::Card> &cards);
+    void applyRarity(const QString &language, const QString &rarity, const QStringList &cardIds);
+    void markRaritiesChecked(const QString &language);
     void notifyImageReady(const QString &imageUrl);
 
     // "001/226"; sem total oficial (promo), só "001".
@@ -39,7 +42,7 @@ private:
     void rebuildIndex();
 
     QList<domain::CatalogEntry> m_entries;
-    QHash<QString, int> m_rowById;
+    QHash<QString, int> m_rowByKey;
     QMultiHash<QString, int> m_rowsByImage;
 };
 
