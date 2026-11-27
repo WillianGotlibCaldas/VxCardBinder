@@ -87,10 +87,20 @@ bool CatalogRepository::upsertSet(const domain::CardSet &set)
     QSqlQuery query(m_db);
     query.prepare(QStringLiteral(
         "INSERT INTO card_sets (language, id, name, serie_id, serie_name, release_date, logo_url, symbol_url,"
-        "                       card_count_total, card_count_official, position)"
+        "                       card_count_total, card_count_official, position,"
+        "                       source_json, detail_level, fetched_at)"
         " VALUES (:language, :id, :name, :serie_id, :serie_name, :release_date, :logo_url, :symbol_url,"
-        "         :total, :official, :position)"
+        "         :total, :official, :position, :source_json, :detail_level,"
+        "         CASE WHEN :has_json THEN datetime('now') END)"
         " ON CONFLICT(language, id) DO UPDATE SET"
+        // Regra R2: JSON com menos detalhe não substitui um com mais detalhe
+        "   source_json = CASE WHEN excluded.detail_level >= card_sets.detail_level"
+        "                      AND excluded.source_json IS NOT NULL"
+        "                      THEN excluded.source_json ELSE card_sets.source_json END,"
+        "   fetched_at = CASE WHEN excluded.detail_level >= card_sets.detail_level"
+        "                     AND excluded.source_json IS NOT NULL"
+        "                     THEN datetime('now') ELSE card_sets.fetched_at END,"
+        "   detail_level = MAX(card_sets.detail_level, excluded.detail_level),"
         "   name = excluded.name,"
         "   serie_id = COALESCE(excluded.serie_id, card_sets.serie_id),"
         "   serie_name = COALESCE(excluded.serie_name, card_sets.serie_name),"
@@ -112,6 +122,9 @@ bool CatalogRepository::upsertSet(const domain::CardSet &set)
     query.bindValue(QStringLiteral(":total"), set.totalCount);
     query.bindValue(QStringLiteral(":official"), set.officialCount);
     query.bindValue(QStringLiteral(":position"), set.position);
+    query.bindValue(QStringLiteral(":source_json"), nullIfEmpty(set.sourceJson));
+    query.bindValue(QStringLiteral(":detail_level"), set.sourceJson.isEmpty() ? 0 : set.detailLevel);
+    query.bindValue(QStringLiteral(":has_json"), !set.sourceJson.isEmpty());
     return query.exec() || fail(query.lastError().text());
 }
 
@@ -132,7 +145,9 @@ QStringList CatalogRepository::setsNeedingCardSync(const QString &language) cons
     QSqlQuery query(m_db);
     query.prepare(QStringLiteral(
         "SELECT id FROM card_sets"
-        " WHERE language = :language AND cards_synced_total <> card_count_total"
+        " WHERE language = :language"
+        // Regra R2: coleção sem o JSON de detalhe também precisa ser buscada
+        "   AND (cards_synced_total <> card_count_total OR detail_level < 3)"
         " ORDER BY position, id"));
     query.bindValue(QStringLiteral(":language"), language);
     if (!query.exec()) {
@@ -152,14 +167,26 @@ bool CatalogRepository::saveSetCards(const domain::CardSet &set, const QList<dom
 
         QSqlQuery query(m_db);
         query.prepare(QStringLiteral(
-            "INSERT INTO cards (language, id, set_id, local_id, name, image_url, position)"
-            " VALUES (:language, :id, :set_id, :local_id, :name, :image_url, :position)"
+            "INSERT INTO cards (language, id, set_id, local_id, name, image_url, position,"
+            "                   source_json, detail_level, fetched_at)"
+            " VALUES (:language, :id, :set_id, :local_id, :name, :image_url, :position,"
+            "         :source_json, :detail_level, CASE WHEN :has_json THEN datetime('now') END)"
             " ON CONFLICT(language, id) DO UPDATE SET"
             "   set_id = excluded.set_id,"
             "   local_id = excluded.local_id,"
-            "   name = excluded.name,"
-            "   image_url = excluded.image_url,"
+            // Nome e imagem do detalhe completo têm precedência sobre os da lista
+            "   name = CASE WHEN cards.detail_level > excluded.detail_level THEN cards.name ELSE excluded.name END,"
+            "   image_url = CASE WHEN cards.detail_level > excluded.detail_level"
+            "                    THEN COALESCE(cards.image_url, excluded.image_url) ELSE excluded.image_url END,"
             "   position = excluded.position,"
+            // Regra R2: JSON com menos detalhe não substitui um com mais detalhe
+            "   source_json = CASE WHEN excluded.detail_level >= cards.detail_level"
+            "                      AND excluded.source_json IS NOT NULL"
+            "                      THEN excluded.source_json ELSE cards.source_json END,"
+            "   fetched_at = CASE WHEN excluded.detail_level >= cards.detail_level"
+            "                     AND excluded.source_json IS NOT NULL"
+            "                     THEN datetime('now') ELSE cards.fetched_at END,"
+            "   detail_level = MAX(cards.detail_level, excluded.detail_level),"
             "   updated_at = datetime('now')"));
         for (const domain::Card &card : cards) {
             query.bindValue(QStringLiteral(":language"), set.language);
@@ -169,6 +196,9 @@ bool CatalogRepository::saveSetCards(const domain::CardSet &set, const QList<dom
             query.bindValue(QStringLiteral(":name"), card.name);
             query.bindValue(QStringLiteral(":image_url"), nullIfEmpty(card.imageUrl));
             query.bindValue(QStringLiteral(":position"), card.position);
+            query.bindValue(QStringLiteral(":source_json"), nullIfEmpty(card.sourceJson));
+            query.bindValue(QStringLiteral(":detail_level"), card.sourceJson.isEmpty() ? 0 : card.detailLevel);
+            query.bindValue(QStringLiteral(":has_json"), !card.sourceJson.isEmpty());
             if (!query.exec())
                 return fail(query.lastError().text());
         }
@@ -221,6 +251,188 @@ int CatalogRepository::countCardsMissingRarity(const QString &language) const
         return 0;
     }
     return query.value(0).toInt();
+}
+
+bool CatalogRepository::saveCardDetails(const QList<domain::Card> &cards)
+{
+    return inTransaction([&] {
+        QSqlQuery query(m_db);
+        query.prepare(QStringLiteral(
+            "UPDATE cards SET"
+            "   name = COALESCE(:name, name),"
+            "   image_url = COALESCE(:image_url, image_url),"
+            "   rarity = :rarity,"
+            "   category = :category,"
+            "   illustrator = :illustrator,"
+            "   details_loaded = 1,"
+            "   source_json = :source_json,"
+            "   detail_level = :detail_level,"
+            "   fetched_at = datetime('now'),"
+            "   updated_at = datetime('now')"
+            " WHERE language = :language AND id = :id"));
+        for (const domain::Card &card : cards) {
+            // "None" é como o TCGdex marca carta sem raridade
+            const QString rarity = card.rarity == u"None" ? QString() : card.rarity;
+            query.bindValue(QStringLiteral(":name"), nullIfEmpty(card.name));
+            query.bindValue(QStringLiteral(":image_url"), nullIfEmpty(card.imageUrl));
+            query.bindValue(QStringLiteral(":rarity"), nullIfEmpty(rarity));
+            query.bindValue(QStringLiteral(":category"), nullIfEmpty(card.category));
+            query.bindValue(QStringLiteral(":illustrator"), nullIfEmpty(card.illustrator));
+            query.bindValue(QStringLiteral(":source_json"), nullIfEmpty(card.sourceJson));
+            query.bindValue(QStringLiteral(":detail_level"), static_cast<int>(domain::DetailFull));
+            query.bindValue(QStringLiteral(":language"), card.language);
+            query.bindValue(QStringLiteral(":id"), card.id);
+            if (!query.exec())
+                return fail(query.lastError().text());
+        }
+        return true;
+    });
+}
+
+bool CatalogRepository::saveSourceDocument(const QString &source, const QString &language, const QString &endpoint,
+                                           const QString &key, const QByteArray &json)
+{
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral(
+        "INSERT INTO source_documents (source, language, endpoint, doc_key, json)"
+        " VALUES (:source, :language, :endpoint, :doc_key, :json)"
+        " ON CONFLICT(source, language, endpoint, doc_key) DO UPDATE SET"
+        "   json = excluded.json, fetched_at = datetime('now')"));
+    query.bindValue(QStringLiteral(":source"), source);
+    query.bindValue(QStringLiteral(":language"), language);
+    query.bindValue(QStringLiteral(":endpoint"), endpoint);
+    // QString nula vira NULL no SQLite; a chave vazia precisa ser '' (NOT NULL)
+    query.bindValue(QStringLiteral(":doc_key"), key.isNull() ? QStringLiteral("") : key);
+    query.bindValue(QStringLiteral(":json"), QString::fromUtf8(json));
+    return query.exec() || fail(query.lastError().text());
+}
+
+QByteArray CatalogRepository::sourceDocument(const QString &source, const QString &language,
+                                             const QString &endpoint, const QString &key) const
+{
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral(
+        "SELECT json FROM source_documents"
+        " WHERE source = :source AND language = :language AND endpoint = :endpoint AND doc_key = :doc_key"));
+    query.bindValue(QStringLiteral(":source"), source);
+    query.bindValue(QStringLiteral(":language"), language);
+    query.bindValue(QStringLiteral(":endpoint"), endpoint);
+    query.bindValue(QStringLiteral(":doc_key"), key.isNull() ? QStringLiteral("") : key);
+    if (!query.exec() || !query.next())
+        return {};
+    return query.value(0).toString().toUtf8();
+}
+
+namespace {
+
+QString placeholders(qsizetype count)
+{
+    QStringList marks;
+    marks.reserve(count);
+    for (qsizetype i = 0; i < count; ++i)
+        marks << QStringLiteral("?");
+    return marks.join(u',');
+}
+
+QString languageOrder(qsizetype count)
+{
+    QString sql = QStringLiteral("CASE c.language");
+    for (qsizetype i = 0; i < count; ++i)
+        sql += QStringLiteral(" WHEN ? THEN %1").arg(i);
+    return sql + QStringLiteral(" ELSE %1 END").arg(count);
+}
+
+QString staleModifier(int staleDays)
+{
+    return QStringLiteral("-%1 days").arg(staleDays);
+}
+
+} // namespace
+
+QList<domain::Card> CatalogRepository::cardsNeedingDetailFor(const QStringList &languages, const QStringList &ids,
+                                                             int staleDays) const
+{
+    QList<domain::Card> cards;
+    if (languages.isEmpty())
+        return cards;
+
+    QString sql = QStringLiteral(
+        "SELECT c.language, c.id FROM cards c"
+        " JOIN card_sets s ON s.language = c.language AND s.id = c.set_id"
+        " WHERE c.language IN (%1)"
+        "   AND (c.detail_level < %2 OR c.fetched_at IS NULL OR c.fetched_at < datetime('now', ?))")
+        .arg(placeholders(languages.size()))
+        .arg(static_cast<int>(domain::DetailFull));
+    if (!ids.isEmpty())
+        sql += QStringLiteral(" AND c.id IN (%1)").arg(placeholders(ids.size()));
+    sql += QStringLiteral(" ORDER BY %1, s.position, c.position").arg(languageOrder(languages.size()));
+
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    if (!query.prepare(sql)) {
+        fail(query.lastError().text());
+        return cards;
+    }
+    for (const QString &language : languages)
+        query.addBindValue(language);
+    query.addBindValue(staleModifier(staleDays));
+    for (const QString &id : ids)
+        query.addBindValue(id);
+    for (const QString &language : languages)
+        query.addBindValue(language);
+
+    if (!query.exec()) {
+        fail(query.lastError().text());
+        return cards;
+    }
+    while (query.next()) {
+        domain::Card card;
+        card.language = query.value(0).toString();
+        card.id = query.value(1).toString();
+        cards << card;
+    }
+    return cards;
+}
+
+QList<domain::Card> CatalogRepository::cardsNeedingDetail(const QStringList &languages, int limit,
+                                                          int staleDays) const
+{
+    QList<domain::Card> cards = cardsNeedingDetailFor(languages, {}, staleDays);
+    if (limit > 0 && cards.size() > limit)
+        cards.resize(limit);
+    return cards;
+}
+
+int CatalogRepository::countCardsNeedingDetail(const QStringList &languages, int staleDays) const
+{
+    if (languages.isEmpty())
+        return 0;
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral(
+        "SELECT COUNT(*) FROM cards c"
+        " WHERE c.language IN (%1)"
+        "   AND (c.detail_level < %2 OR c.fetched_at IS NULL OR c.fetched_at < datetime('now', ?))")
+        .arg(placeholders(languages.size()))
+        .arg(static_cast<int>(domain::DetailFull)));
+    for (const QString &language : languages)
+        query.addBindValue(language);
+    query.addBindValue(staleModifier(staleDays));
+    if (!query.exec() || !query.next()) {
+        fail(query.lastError().text());
+        return 0;
+    }
+    return query.value(0).toInt();
+}
+
+QString CatalogRepository::cardSourceJson(const QString &language, const QString &id) const
+{
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral("SELECT source_json FROM cards WHERE language = :language AND id = :id"));
+    query.bindValue(QStringLiteral(":language"), language);
+    query.bindValue(QStringLiteral(":id"), id);
+    if (!query.exec() || !query.next())
+        return {};
+    return query.value(0).toString();
 }
 
 QList<domain::CardSet> CatalogRepository::loadSets() const

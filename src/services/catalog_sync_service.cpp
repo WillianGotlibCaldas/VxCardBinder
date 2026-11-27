@@ -4,6 +4,7 @@
 #include "storage/catalog_repository.h"
 
 #include <QLoggingCategory>
+#include <QTimer>
 
 Q_LOGGING_CATEGORY(lcSync, "vx.sync")
 
@@ -14,6 +15,8 @@ namespace {
 constexpr int kMaxParallelSets = 4;
 constexpr int kMaxParallelRarities = 4;
 constexpr int kMaxAttempts = 3; // falhas de rede são comuns na primeira carga, com muitas requisições
+constexpr int kMaxThrottledAttempts = 6; // 429/503: a fonte só pediu para esperar
+constexpr int kThrottleDelayMs = 5'000;
 
 } // namespace
 
@@ -90,10 +93,18 @@ void CatalogSyncService::pumpSets()
         m_client->fetchSet(m_language, setId,
                            [this, setId](domain::CardSet set, const QList<domain::Card> &cards, const QString &error) {
             --m_inFlight;
-            if (!error.isEmpty() && ++m_attempts[setId] < kMaxAttempts) {
-                qCInfo(lcSync) << m_language << "nova tentativa da coleção" << setId << error;
-                m_pendingSets.append(setId);
-                pumpSets();
+            const bool throttled = catalog_sources::TcgdexClient::isThrottled(error);
+            const int attempt = error.isEmpty() ? 0 : ++m_attempts[setId];
+            if (!error.isEmpty() && attempt < (throttled ? kMaxThrottledAttempts : kMaxAttempts)) {
+                // Fonte sobrecarregada: espera mais a cada tentativa (regra R3)
+                const int delayMs = throttled ? kThrottleDelayMs * attempt : 0;
+                qCInfo(lcSync) << m_language << "nova tentativa da coleção" << setId << "em" << delayMs << "ms" << error;
+                ++m_waitingRetries;
+                QTimer::singleShot(delayMs, this, [this, setId] {
+                    --m_waitingRetries;
+                    m_pendingSets.append(setId);
+                    pumpSets();
+                });
                 return;
             }
             ++m_setsDone;
@@ -111,7 +122,7 @@ void CatalogSyncService::pumpSets()
             }
             emit statusChanged(prefix() + tr("Coleções: %1 de %2").arg(m_setsDone).arg(m_setsTotal));
 
-            if (m_inFlight == 0 && m_pendingSets.isEmpty())
+            if (m_inFlight == 0 && m_pendingSets.isEmpty() && m_waitingRetries == 0)
                 startRarities();
             else
                 pumpSets();
@@ -124,13 +135,22 @@ void CatalogSyncService::startRarities()
     if (m_setsSaved > 0)
         emit catalogChanged();
 
-    if (m_repository->countCardsMissingRarity(m_language) == 0) {
+    // Regra R2: também busca uma vez se as respostas de raridade ainda não
+    // estão guardadas em source_documents
+    const bool rarityDocsSaved = !m_repository
+                                      ->sourceDocument(QStringLiteral("tcgdex"), m_language,
+                                                       QStringLiteral("rarities"), {})
+                                      .isEmpty();
+    if (m_repository->countCardsMissingRarity(m_language) == 0 && rarityDocsSaved) {
         nextLanguage();
         return;
     }
 
     emit statusChanged(prefix() + tr("Buscando raridades..."));
-    m_client->fetchRarities(m_language, [this](const QStringList &rarities, const QString &error) {
+    m_client->fetchRarities(m_language, [this](const QStringList &rarities, const QString &error,
+                                               const QByteArray &raw) {
+        if (!raw.isEmpty())
+            m_repository->saveSourceDocument(QStringLiteral("tcgdex"), m_language, QStringLiteral("rarities"), {}, raw);
         if (!error.isEmpty()) {
             ++m_failures;
             qCWarning(lcSync) << m_language << "falha na lista de raridades" << error;
@@ -153,8 +173,13 @@ void CatalogSyncService::pumpRarities()
     while (m_inFlight < kMaxParallelRarities && !m_pendingRarities.isEmpty()) {
         const QString rarity = m_pendingRarities.takeFirst();
         ++m_inFlight;
-        m_client->fetchCardIdsByRarity(m_language, rarity, [this, rarity](const QStringList &ids, const QString &error) {
+        m_client->fetchCardIdsByRarity(m_language, rarity, [this, rarity](const QStringList &ids, const QString &error,
+                                                                         const QByteArray &raw) {
             --m_inFlight;
+            if (!raw.isEmpty()) {
+                m_repository->saveSourceDocument(QStringLiteral("tcgdex"), m_language,
+                                                 QStringLiteral("cards?rarity"), rarity, raw);
+            }
             const QString attemptKey = QStringLiteral("rarity:") + rarity;
             if (!error.isEmpty() && ++m_attempts[attemptKey] < kMaxAttempts) {
                 qCInfo(lcSync) << m_language << "nova tentativa da raridade" << rarity << error;

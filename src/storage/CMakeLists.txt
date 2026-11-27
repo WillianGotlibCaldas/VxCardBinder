@@ -5,6 +5,8 @@ add_library(vx_storage STATIC
     database.cpp
     catalog_repository.h
     catalog_repository.cpp
+    image_repository.h
+    image_repository.cpp
 )
 target_include_directories(vx_storage PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(vx_storage PUBLIC vx_domain Qt6::Core Qt6::Sql)
@@ -17,4 +19,6 @@ qt_add_resources(vx_storage "vx_storage_migrations"
         migrations/001_inicial.sql
         migrations/002_idioma.sql
         migrations/003_indices_por_id.sql
+        migrations/004_dados_completos.sql
+        migrations/005_reavaliar_imagens_de_colecao.sql
 )

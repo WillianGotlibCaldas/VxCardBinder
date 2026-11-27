@@ -21,7 +21,8 @@ public:
     bool upsertSets(const QList<domain::CardSet> &sets);
 
     // Coleções do idioma cuja lista de cartas mudou desde a última sincronização
-    // (coleção nova ou total de cartas diferente).
+    // (coleção nova ou total de cartas diferente) ou ainda sem o JSON de
+    // detalhe da coleção (regra R2).
     QStringList setsNeedingCardSync(const QString &language) const;
 
     // Grava a coleção e suas cartas e marca a coleção como sincronizada.
@@ -35,6 +36,28 @@ public:
     bool markRaritiesChecked(const QString &language);
 
     int countCardsMissingRarity(const QString &language) const;
+
+    // Grava o detalhe completo de cartas já existentes (regra R2): JSON
+    // original, nível "detalhe", raridade, categoria e ilustrador.
+    bool saveCardDetails(const QList<domain::Card> &cards);
+
+    // Respostas que não são coleção nem carta (regra R2).
+    bool saveSourceDocument(const QString &source, const QString &language, const QString &endpoint,
+                            const QString &key, const QByteArray &json);
+    QByteArray sourceDocument(const QString &source, const QString &language, const QString &endpoint,
+                              const QString &key) const;
+
+    // Cartas dos idiomas dados ainda sem detalhe completo, ou com detalhe mais
+    // velho que `staleDays` (regra R3). Só language e id vêm preenchidos.
+    // Ordem: idioma na ordem da lista, depois coleção e posição.
+    QList<domain::Card> cardsNeedingDetail(const QStringList &languages, int limit, int staleDays) const;
+    // Mesmo critério, restrito a estes ids (cartas visíveis na tela).
+    QList<domain::Card> cardsNeedingDetailFor(const QStringList &languages, const QStringList &ids,
+                                              int staleDays) const;
+    int countCardsNeedingDetail(const QStringList &languages, int staleDays) const;
+
+    // JSON original guardado de uma carta (vazio se não houver).
+    QString cardSourceJson(const QString &language, const QString &id) const;
 
     // Idiomas em ordem de preferência para a leitura do catálogo (regra R1,
     // docs/regras-catalogo.md). Idiomas fora da lista não são exibidos.

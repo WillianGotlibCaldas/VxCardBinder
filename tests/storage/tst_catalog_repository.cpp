@@ -1,5 +1,6 @@
 #include "storage/catalog_repository.h"
 #include "storage/database.h"
+#include "storage/image_repository.h"
 
 #include <QFile>
 #include <QSqlDatabase>
@@ -19,6 +20,8 @@ domain::CardSet makeSet(const QString &language, const QString &id, int total)
     set.name = QStringLiteral("Coleção %1").arg(id);
     set.totalCount = total;
     set.officialCount = total;
+    set.sourceJson = QStringLiteral("{\"id\":\"%1\"}").arg(id);
+    set.detailLevel = domain::DetailFull;
     return set;
 }
 
@@ -71,6 +74,12 @@ private slots:
         // Total mudou na fonte: precisa sincronizar de novo
         QVERIFY(repo.upsertSets({makeSet(QStringLiteral("pt"), QStringLiteral("X1"), 4)}));
         QCOMPARE(repo.setsNeedingCardSync(QStringLiteral("pt")).size(), 1);
+
+        // Coleção só com o item da lista (sem detalhe): também precisa (R2)
+        domain::CardSet listOnly = makeSet(QStringLiteral("pt"), QStringLiteral("X2"), 0);
+        listOnly.detailLevel = domain::DetailListItem;
+        QVERIFY(repo.upsertSets({listOnly}));
+        QVERIFY(repo.setsNeedingCardSync(QStringLiteral("pt")).contains(QStringLiteral("X2")));
     }
 
     void sameIdInTwoLanguages()
@@ -172,6 +181,104 @@ private slots:
         QVERIFY(entries.at(1).card.detailsLoaded);
     }
 
+    void lessDetailNeverReplacesMoreDetail()
+    {
+        storage::CatalogRepository repo(m_db.connection());
+        domain::CardSet set = makeSet(QStringLiteral("pt"), QStringLiteral("X1"), 1);
+        set.sourceJson = QStringLiteral("{\"id\":\"X1\",\"full\":true}");
+        set.detailLevel = domain::DetailFull;
+        QList<domain::Card> cards = makeCards(set, 1);
+        cards[0].sourceJson = QStringLiteral("{\"id\":\"X1-001\",\"inSet\":true}");
+        cards[0].detailLevel = domain::DetailInSet;
+        QVERIFY(repo.upsertSets({set}));
+        QVERIFY(repo.saveSetCards(set, cards));
+
+        // Detalhe completo da carta
+        domain::Card detail = cards.at(0);
+        detail.sourceJson = QStringLiteral("{\"id\":\"X1-001\",\"hp\":70}");
+        detail.rarity = QStringLiteral("Comum");
+        detail.illustrator = QStringLiteral("Fulano");
+        QVERIFY2(repo.saveCardDetails({detail}), qPrintable(repo.lastError()));
+        QCOMPARE(repo.cardSourceJson(QStringLiteral("pt"), QStringLiteral("X1-001")), detail.sourceJson);
+
+        // Nova sincronização da lista: não pode apagar o detalhe
+        domain::CardSet listItem = set;
+        listItem.sourceJson = QStringLiteral("{\"id\":\"X1\"}");
+        listItem.detailLevel = domain::DetailListItem;
+        QVERIFY(repo.saveSetCards(set, cards));
+        QVERIFY(repo.upsertSets({listItem}));
+        QCOMPARE(repo.cardSourceJson(QStringLiteral("pt"), QStringLiteral("X1-001")), detail.sourceJson);
+
+        repo.setLanguagePriority({QStringLiteral("pt")});
+        const QList<domain::CatalogEntry> entries = repo.loadCatalog();
+        QCOMPARE(entries.first().card.illustrator, QStringLiteral("Fulano"));
+        QVERIFY(repo.cardsNeedingDetail({QStringLiteral("pt")}, 10, 30).isEmpty());
+
+        QSqlQuery query(m_db.connection());
+        QVERIFY(query.exec(QStringLiteral("SELECT source_json, detail_level FROM card_sets WHERE id = 'X1'")));
+        QVERIFY(query.next());
+        QCOMPARE(query.value(0).toString(), set.sourceJson);
+        QCOMPARE(query.value(1).toInt(), static_cast<int>(domain::DetailFull));
+    }
+
+    void cardsNeedingDetailRespectsOrderAndIds()
+    {
+        storage::CatalogRepository repo(m_db.connection());
+        const domain::CardSet pt = makeSet(QStringLiteral("pt"), QStringLiteral("X1"), 2);
+        const domain::CardSet en = makeSet(QStringLiteral("en"), QStringLiteral("X1"), 2);
+        QVERIFY(repo.upsertSets({pt, en}));
+        QVERIFY(repo.saveSetCards(pt, makeCards(pt, 2)));
+        QVERIFY(repo.saveSetCards(en, makeCards(en, 2)));
+
+        const QStringList languages = {QStringLiteral("pt"), QStringLiteral("en")};
+        const QList<domain::Card> all = repo.cardsNeedingDetail(languages, 0, 30);
+        QCOMPARE(all.size(), 4);
+        QCOMPARE(all.first().language, QStringLiteral("pt"));
+        QCOMPARE(all.last().language, QStringLiteral("en"));
+        QCOMPARE(repo.countCardsNeedingDetail(languages, 30), 4);
+
+        const QList<domain::Card> visible = repo.cardsNeedingDetailFor(languages, {QStringLiteral("X1-002")}, 30);
+        QCOMPARE(visible.size(), 2);
+        QCOMPARE(visible.at(0).id, QStringLiteral("X1-002"));
+        QCOMPARE(visible.at(0).language, QStringLiteral("pt"));
+
+        QCOMPARE(repo.cardsNeedingDetail(languages, 1, 30).size(), 1);
+    }
+
+    void sourceDocuments()
+    {
+        storage::CatalogRepository repo(m_db.connection());
+        QVERIFY(repo.saveSourceDocument(QStringLiteral("tcgdex"), QStringLiteral("pt"), QStringLiteral("rarities"),
+                                        {}, "[\"Comum\"]"));
+        QVERIFY(repo.saveSourceDocument(QStringLiteral("tcgdex"), QStringLiteral("pt"), QStringLiteral("rarities"),
+                                        {}, "[\"Comum\",\"Rara\"]"));
+        QCOMPARE(repo.sourceDocument(QStringLiteral("tcgdex"), QStringLiteral("pt"), QStringLiteral("rarities"), {}),
+                 QByteArray("[\"Comum\",\"Rara\"]"));
+    }
+
+    void imageRecords()
+    {
+        storage::ImageRepository images(m_db.connection());
+        storage::ImageRecord record;
+        record.sourceUrl = QStringLiteral("https://assets.tcgdex.net/pt/sv/sv01/001");
+        record.quality = QStringLiteral("low");
+        record.ownerType = QStringLiteral("card");
+        record.language = QStringLiteral("pt");
+        record.ownerId = QStringLiteral("sv01-001");
+        record.filePath = QStringLiteral("tcgdex/pt/sv/sv01/001/low.webp");
+        record.bytes = 1234;
+        record.status = QStringLiteral("ok");
+        QVERIFY2(images.upsert(record), qPrintable(images.lastError()));
+        record.bytes = 999;
+        QVERIFY(images.upsert(record));
+
+        const QList<storage::ImageRecord> all = images.loadAll();
+        QCOMPARE(all.size(), 1);
+        QCOMPARE(all.first().bytes, 999);
+        QCOMPARE(all.first().ownerId, QStringLiteral("sv01-001"));
+        QVERIFY(all.first().fetchedAt.isValid());
+    }
+
     void migratesVersionOneData()
     {
         QTemporaryDir dir;
@@ -216,7 +323,8 @@ private slots:
         QCOMPARE(entries.size(), 1);
         QCOMPARE(entries.first().card.language, QStringLiteral("pt-br"));
         QCOMPARE(entries.first().card.rarity, QStringLiteral("One Diamond"));
-        QVERIFY(repo.setsNeedingCardSync(QStringLiteral("pt-br")).isEmpty());
+        // Dados antigos não têm o JSON original: a coleção é buscada de novo (R2)
+        QCOMPARE(repo.setsNeedingCardSync(QStringLiteral("pt-br")), QStringList{QStringLiteral("A1")});
     }
 
 private:

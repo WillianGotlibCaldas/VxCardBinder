@@ -1,5 +1,4 @@
 #include "ui/card_list_model.h"
-#include "ui/image_cache.h"
 
 #include <QSignalSpy>
 #include <QTest>
@@ -53,15 +52,18 @@ private slots:
         QCOMPARE(model.index(1).data(CardListModel::LanguageRole).toString(), QStringLiteral("en"));
     }
 
-    void imageFallbackUrl()
+    void applyCardDetails()
     {
-        using vx::ui::ImageCache;
-        QCOMPARE(ImageCache::fallbackUrl(QStringLiteral("https://assets.tcgdex.net/pt/xy/xy6/1"), QStringLiteral("en")),
-                 QStringLiteral("https://assets.tcgdex.net/en/xy/xy6/1"));
-        QCOMPARE(ImageCache::fallbackUrl(QStringLiteral("https://assets.tcgdex.net/pt-br/tcgp/A1/001"), QStringLiteral("en")),
-                 QStringLiteral("https://assets.tcgdex.net/en/tcgp/A1/001"));
-        QVERIFY(ImageCache::fallbackUrl(QStringLiteral("https://assets.tcgdex.net/en/xy/xy6/1"), QStringLiteral("en")).isEmpty());
-        QVERIFY(ImageCache::fallbackUrl(QStringLiteral("https://assets.tcgdex.net/pt/xy/xy6/1"), QString()).isEmpty());
+        CardListModel model;
+        model.setEntries({makeEntry(QStringLiteral("pt"), QStringLiteral("X1-001"))});
+        vx::domain::Card detail;
+        detail.language = QStringLiteral("pt");
+        detail.id = QStringLiteral("X1-001");
+        detail.rarity = QStringLiteral("None");
+        detail.illustrator = QStringLiteral("Fulano");
+        model.applyCardDetails({detail});
+        QVERIFY(model.index(0).data(CardListModel::RarityRole).toString().isEmpty());
+        QVERIFY(model.index(0).data(Qt::ToolTipRole).toString().contains(QStringLiteral("Fulano")));
     }
 
     void markRaritiesChecked()

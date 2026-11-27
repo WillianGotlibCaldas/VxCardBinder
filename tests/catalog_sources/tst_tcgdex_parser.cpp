@@ -46,6 +46,13 @@ private slots:
         QCOMPARE(cards.at(0).language, QStringLiteral("pt"));
         QCOMPARE(cards.at(1).position, 1);
         QVERIFY(cards.at(1).imageUrl.isEmpty());
+
+        // Regra R2: JSON original guardado; a lista de cartas fica em cada carta
+        QCOMPARE(set.detailLevel, static_cast<int>(vx::domain::DetailFull));
+        QVERIFY(set.sourceJson.contains(QStringLiteral("\"releaseDate\":\"2024-10-30\"")));
+        QVERIFY(!set.sourceJson.contains(QStringLiteral("\"cards\"")));
+        QCOMPARE(cards.at(0).detailLevel, static_cast<int>(vx::domain::DetailInSet));
+        QVERIFY(cards.at(0).sourceJson.contains(QStringLiteral("\"localId\":\"001\"")));
     }
 
     void cardDetail()
@@ -60,6 +67,8 @@ private slots:
         QCOMPARE(card.rarity, QStringLiteral("Comum"));
         QCOMPARE(card.setId, QStringLiteral("X1"));
         QVERIFY(card.detailsLoaded);
+        QCOMPARE(card.detailLevel, static_cast<int>(vx::domain::DetailFull));
+        QVERIFY(card.sourceJson.contains(QStringLiteral("\"illustrator\":\"Fulano\"")));
     }
 
     void rarityList()

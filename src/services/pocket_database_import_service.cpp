@@ -41,7 +41,15 @@ void PocketDatabaseImportService::start()
             return;
         }
 
-        const QStringList pending = m_repository->setsNeedingCardSync(language);
+        QStringList pending = m_repository->setsNeedingCardSync(language);
+        // Regra R2: cartas gravadas antes sem o JSON original são regravadas.
+        // O prazo enorme faz contar só as que não têm JSON, não as antigas.
+        constexpr int kOnlyMissingJson = 36'500;
+        if (m_repository->countCardsNeedingDetail({language}, kOnlyMissingJson) > 0) {
+            pending.clear();
+            for (const domain::CardSet &set : catalog.sets)
+                pending << set.id;
+        }
         const QSet<QString> pendingSet(pending.cbegin(), pending.cend());
 
         QHash<QString, QList<domain::Card>> cardsBySet;

@@ -10,9 +10,11 @@
 #include <QLabel>
 #include <QListView>
 #include <QRegularExpression>
+#include <QScrollBar>
 #include <QSortFilterProxyModel>
 #include <QStandardItemModel>
 #include <QStatusBar>
+#include <QTimer>
 #include <QToolBar>
 
 MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
@@ -26,6 +28,7 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     , m_view(new QListView(this))
     , m_setFilter(new QComboBox(this))
     , m_countLabel(new QLabel(this))
+    , m_visibleTimer(new QTimer(this))
 {
     setWindowTitle(QStringLiteral("VxCardBinder"));
     resize(1280, 800);
@@ -65,12 +68,46 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     connect(sync, &vx::services::CatalogSyncService::raritiesChecked, m_model, &vx::ui::CardListModel::markRaritiesChecked);
     connect(sync, &vx::services::CatalogSyncService::statusChanged, this, &MainWindow::showStatus);
 
+    // Cartas visíveis: avisa depois que a rolagem para (regra R3)
+    m_visibleTimer->setSingleShot(true);
+    m_visibleTimer->setInterval(300);
+    connect(m_visibleTimer, &QTimer::timeout, this, &MainWindow::emitVisibleCards);
+    connect(m_view->verticalScrollBar(), &QScrollBar::valueChanged, this, &MainWindow::scheduleVisibleCards);
+    connect(m_proxy, &QAbstractItemModel::modelReset, this, &MainWindow::scheduleVisibleCards);
+    connect(m_proxy, &QAbstractItemModel::layoutChanged, this, &MainWindow::scheduleVisibleCards);
+    connect(m_proxy, &QAbstractItemModel::rowsInserted, this, &MainWindow::scheduleVisibleCards);
+
     reloadCatalog();
 }
 
 void MainWindow::showStatus(const QString &message)
 {
     statusBar()->showMessage(message);
+}
+
+void MainWindow::scheduleVisibleCards()
+{
+    m_visibleTimer->start();
+}
+
+void MainWindow::emitVisibleCards()
+{
+    const int rows = m_proxy->rowCount();
+    if (rows == 0)
+        return;
+
+    // Primeira e última célula na tela; inclui mais uma tela à frente
+    const QRect area = m_view->viewport()->rect();
+    const QModelIndex first = m_view->indexAt(area.topLeft() + QPoint(8, 8));
+    QModelIndex last = m_view->indexAt(area.bottomRight() - QPoint(8, 8));
+    const int firstRow = first.isValid() ? first.row() : 0;
+    int lastRow = last.isValid() ? last.row() : qMin(rows - 1, firstRow + 60);
+    lastRow = qMin(rows - 1, lastRow + (lastRow - firstRow + 1));
+
+    QStringList ids;
+    for (int row = firstRow; row <= lastRow; ++row)
+        ids << m_proxy->index(row, 0).data(vx::ui::CardListModel::CardIdRole).toString();
+    emit visibleCardsChanged(ids);
 }
 
 void MainWindow::reloadCatalog()

@@ -13,6 +13,7 @@ namespace vx::catalog_sources {
 namespace {
 
 const QString kApiBase = QStringLiteral("https://api.tcgdex.net/v2/");
+const QString kThrottledPrefix = QStringLiteral("[desacelerar] ");
 
 bool parseDocument(const QByteArray &json, QJsonDocument *doc, QString *error)
 {
@@ -76,6 +77,11 @@ QString encodedId(const QString &id)
     return QString::fromLatin1(QUrl::toPercentEncoding(id));
 }
 
+QString compactJson(const QJsonObject &object)
+{
+    return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
+}
+
 } // namespace
 
 TcgdexClient::TcgdexClient(QNetworkAccessManager *network, QObject *parent)
@@ -100,11 +106,18 @@ void TcgdexClient::get(const QString &language, const QString &path, const QUrlQ
     connect(reply, &QNetworkReply::finished, this, [reply, callback = std::move(callback)] {
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError) {
-            callback({}, reply->errorString());
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            const bool throttled = status == 429 || status == 503;
+            callback({}, (throttled ? kThrottledPrefix : QString()) + reply->errorString());
             return;
         }
         callback(reply->readAll(), {});
     });
+}
+
+bool TcgdexClient::isThrottled(const QString &error)
+{
+    return error.startsWith(kThrottledPrefix);
 }
 
 void TcgdexClient::fetchSets(const QString &language, SetsCallback callback)
@@ -163,12 +176,12 @@ void TcgdexClient::fetchRarities(const QString &language, StringsCallback callba
     get(language, QStringLiteral("/rarities"), {},
         [callback = std::move(callback)](const QByteArray &body, const QString &netError) {
             if (!netError.isEmpty()) {
-                callback({}, netError);
+                callback({}, netError, {});
                 return;
             }
             QString error;
             QStringList values = parseStringList(body, &error);
-            callback(std::move(values), error);
+            callback(std::move(values), error, body);
         });
 }
 
@@ -180,12 +193,12 @@ void TcgdexClient::fetchCardIdsByRarity(const QString &language, const QString &
     get(language, QStringLiteral("/cards"), query,
         [callback = std::move(callback)](const QByteArray &body, const QString &netError) {
             if (!netError.isEmpty()) {
-                callback({}, netError);
+                callback({}, netError, {});
                 return;
             }
             QString error;
             QStringList ids = parseCardIds(body, &error);
-            callback(std::move(ids), error);
+            callback(std::move(ids), error, body);
         });
 }
 
@@ -198,12 +211,15 @@ QList<domain::CardSet> TcgdexClient::parseSetList(const QByteArray &json, const 
 
     int position = 0;
     for (const QJsonValue &value : array) {
+        const QJsonObject item = value.toObject();
         domain::CardSet set;
-        readSetFields(value.toObject(), &set);
+        readSetFields(item, &set);
         if (set.id.isEmpty())
             continue;
         set.language = language;
         set.position = position++;
+        set.sourceJson = compactJson(item);
+        set.detailLevel = domain::DetailListItem;
         sets << set;
     }
     return sets;
@@ -224,6 +240,12 @@ bool TcgdexClient::parseSet(const QByteArray &json, const QString &language,
     }
     set->language = language;
 
+    // A lista de cartas fica gravada em cada carta; o resto vai na coleção
+    QJsonObject setOnly = object;
+    setOnly.remove(QStringLiteral("cards"));
+    set->sourceJson = compactJson(setOnly);
+    set->detailLevel = domain::DetailFull;
+
     int position = 0;
     for (const QJsonValue &value : object.value(u"cards").toArray()) {
         const QJsonObject item = value.toObject();
@@ -235,6 +257,8 @@ bool TcgdexClient::parseSet(const QByteArray &json, const QString &language,
         card.name = item.value(u"name").toString();
         card.imageUrl = item.value(u"image").toString();
         card.position = position++;
+        card.sourceJson = compactJson(item);
+        card.detailLevel = domain::DetailInSet;
         if (!card.id.isEmpty())
             *cards << card;
     }
@@ -262,6 +286,8 @@ bool TcgdexClient::parseCard(const QByteArray &json, const QString &language, do
     card->category = object.value(u"category").toString();
     card->illustrator = object.value(u"illustrator").toString();
     card->detailsLoaded = true;
+    card->sourceJson = compactJson(object);
+    card->detailLevel = domain::DetailFull;
     return true;
 }
 

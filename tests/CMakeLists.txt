@@ -16,5 +16,8 @@ target_link_libraries(tst_tcgdex_parser PRIVATE vx_catalog_sources)
 vx_add_test(tst_pocket_database_parser catalog_sources/tst_pocket_database_parser.cpp)
 target_link_libraries(tst_pocket_database_parser PRIVATE vx_catalog_sources)
 
+vx_add_test(tst_image_library services/tst_image_library.cpp)
+target_link_libraries(tst_image_library PRIVATE vx_services)
+
 vx_add_test(tst_card_list_model ui/tst_card_list_model.cpp)
 target_link_libraries(tst_card_list_model PRIVATE vx_ui)

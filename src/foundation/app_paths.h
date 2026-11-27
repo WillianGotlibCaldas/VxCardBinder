@@ -9,6 +9,7 @@ namespace vx::foundation {
 QString userDataDir();      // %APPDATA%\VxCardBinder
 QString cacheDir();         // %LOCALAPPDATA%\VxCardBinder
 QString databaseFilePath(); // %APPDATA%\VxCardBinder\collection.db
-QString imageCacheDir();    // %LOCALAPPDATA%\VxCardBinder\images
+QString imageCacheDir();    // %LOCALAPPDATA%\VxCardBinder\images (antigo, só para migrar)
+QString imageLibraryDir();  // %LOCALAPPDATA%\VxCardBinder\library\images (regra R4)
 
 } // namespace vx::foundation

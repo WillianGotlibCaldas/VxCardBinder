@@ -5,10 +5,19 @@
 
 namespace vx::domain {
 
+// Quanto do dado da fonte está salvo (regra R2). Um nível menor nunca
+// substitui um maior.
+enum DetailLevel : int {
+    DetailNone = 0,
+    DetailListItem = 1, // item de uma lista (ex.: /sets)
+    DetailInSet = 2,    // item dentro da coleção (ex.: cartas em /sets/{id})
+    DetailFull = 3,     // detalhe completo (ex.: /cards/{id})
+};
+
 // Coleção/expansão de um jogo (ex.: "Dominação Genética").
 struct CardSet
 {
-    QString language; // código do idioma na fonte (ex.: "pt", "pt-br")
+    QString language; // código da fonte/idioma (ex.: "pt", "pt-br", "pt-pocketdb")
     QString id;
     QString name;
     QString serieId;
@@ -19,12 +28,14 @@ struct CardSet
     int totalCount = 0;    // total de cartas, incluindo secretas
     int officialCount = 0; // número impresso na carta ("001/226")
     int position = 0;      // ordem de exibição
+    QString sourceJson;    // JSON original da fonte (regra R2)
+    int detailLevel = DetailNone;
 };
 
 // Carta de catálogo (não é um exemplar do usuário).
 struct Card
 {
-    QString language; // código do idioma na fonte (ex.: "pt", "pt-br")
+    QString language; // código da fonte/idioma (ex.: "pt", "pt-br", "pt-pocketdb")
     QString id;       // id da fonte, igual em todos os idiomas (ex.: "A1-001")
     QString setId;
     QString localId; // numeração dentro da coleção (ex.: "001")
@@ -35,6 +46,8 @@ struct Card
     QString illustrator;
     int position = 0;
     bool detailsLoaded = false; // raridade já consultada na fonte
+    QString sourceJson;         // JSON original da fonte (regra R2)
+    int detailLevel = DetailNone;
 };
 
 // Carta pronta para exibir, com os dados da coleção que a tela precisa.

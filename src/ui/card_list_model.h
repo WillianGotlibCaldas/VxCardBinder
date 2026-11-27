@@ -34,6 +34,8 @@ public:
     void setEntries(QList<domain::CatalogEntry> entries);
     void applyRarity(const QString &language, const QString &rarity, const QStringList &cardIds);
     void markRaritiesChecked(const QString &language);
+    // Detalhe completo recém-salvo (regra R2): atualiza raridade e ilustrador
+    void applyCardDetails(const QList<domain::Card> &cards);
     void notifyImageReady(const QString &imageUrl);
 
     // "001/226"; sem total oficial (promo), só "001".

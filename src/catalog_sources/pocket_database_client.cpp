@@ -20,6 +20,11 @@ const QString kBaseUrl = QStringLiteral("https://cdn.jsdelivr.net/npm/pokemon-tc
 const QString kSerieId = QStringLiteral("tcgp");
 const QString kSerieName = QStringLiteral("Pokémon Estampas Ilustradas Pocket");
 
+QString compactJson(const QJsonObject &object)
+{
+    return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
+}
+
 } // namespace
 
 PocketDatabaseClient::PocketDatabaseClient(QNetworkAccessManager *network, QString dataLanguage,
@@ -140,6 +145,9 @@ QList<domain::CardSet> PocketDatabaseClient::parseSets(const QByteArray &json, c
             set.releaseDate = item.value(u"releaseDate").toString();
             set.totalCount = item.value(u"count").toInt();
             set.position = position++;
+            // A fonte não tem nível mais detalhado que este (regra R2)
+            set.sourceJson = compactJson(item);
+            set.detailLevel = domain::DetailFull;
             sets << set;
         }
     }
@@ -175,6 +183,8 @@ QList<domain::Card> PocketDatabaseClient::parseCards(const QByteArray &json, con
         card.rarity = rarityName(item.value(u"rarity").toString());
         card.position = positionBySet[setId]++;
         card.detailsLoaded = true;
+        card.sourceJson = compactJson(item);
+        card.detailLevel = domain::DetailFull;
         cards << card;
     }
     return cards;

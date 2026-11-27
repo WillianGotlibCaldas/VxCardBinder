@@ -25,9 +25,14 @@ public:
     using SetsCallback = std::function<void(QList<domain::CardSet> sets, QString error)>;
     using SetCallback = std::function<void(domain::CardSet set, QList<domain::Card> cards, QString error)>;
     using CardCallback = std::function<void(domain::Card card, QString error)>;
-    using StringsCallback = std::function<void(QStringList values, QString error)>;
+    // `raw` é a resposta original, para ser guardada (regra R2)
+    using StringsCallback = std::function<void(QStringList values, QString error, QByteArray raw)>;
 
     explicit TcgdexClient(QNetworkAccessManager *network, QObject *parent = nullptr);
+
+    // A fonte pediu para desacelerar (HTTP 429 ou 503). Não é falha do dado:
+    // quem chamou deve esperar e tentar de novo (regra R3).
+    static bool isThrottled(const QString &error);
 
     void fetchSets(const QString &language, SetsCallback callback);
     void fetchSet(const QString &language, const QString &setId, SetCallback callback);

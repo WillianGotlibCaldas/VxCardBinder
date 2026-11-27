@@ -6,6 +6,7 @@ class QComboBox;
 class QLabel;
 class QListView;
 class QSortFilterProxyModel;
+class QTimer;
 
 namespace vx::services {
 class CatalogSyncService;
@@ -30,11 +31,20 @@ public:
                vx::ui::ImageCache *images,
                QWidget *parent = nullptr);
 
+    vx::ui::CardListModel *model() const { return m_model; }
+
 public slots:
     void reloadCatalog();
     void showStatus(const QString &message);
 
+signals:
+    // Ids das cartas na tela (mais uma tela à frente), para buscar o detalhe
+    // delas primeiro (regra R3).
+    void visibleCardsChanged(const QStringList &cardIds);
+
 private:
+    void scheduleVisibleCards();
+    void emitVisibleCards();
     void rebuildSetFilter();
     void applySetFilter();
     void updateCount();
@@ -45,4 +55,5 @@ private:
     QListView *m_view;
     QComboBox *m_setFilter;
     QLabel *m_countLabel;
+    QTimer *m_visibleTimer;
 };

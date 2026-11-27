@@ -1,0 +1,390 @@
+#include "services/image_library.h"
+
+#include "storage/catalog_repository.h"
+
+#include <QDir>
+#include <QFileInfo>
+#include <QLoggingCategory>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QSaveFile>
+#include <QTimeZone>
+#include <QUrl>
+
+Q_LOGGING_CATEGORY(lcImages, "vx.images")
+
+namespace vx::services {
+
+namespace {
+
+constexpr int kMaxParallelVisible = 6;
+constexpr int kMaxParallelBackground = 2;
+constexpr int kBackgroundPauseMs = 300;
+constexpr int kUnavailableRetryDays = 30;
+constexpr int kStatusEvery = 50;
+constexpr int kMinBackoffMs = 5'000;
+constexpr int kMaxBackoffMs = 120'000;
+
+const QString kTcgdexHost = QStringLiteral("assets.tcgdex.net");
+const QString kStatusOk = QStringLiteral("ok");
+const QString kStatusUnavailable = QStringLiteral("unavailable");
+
+bool isCardQuality(const QString &quality)
+{
+    return quality == u"low" || quality == u"high";
+}
+
+// Confere a assinatura do arquivo, sem depender do módulo de imagens do Qt
+bool looksLikeImage(const QByteArray &bytes)
+{
+    if (bytes.size() < 12)
+        return false;
+    if (bytes.startsWith("RIFF") && bytes.mid(8, 4) == "WEBP")
+        return true;
+    if (bytes.startsWith("\x89PNG"))
+        return true;
+    return bytes.startsWith("\xFF\xD8");
+}
+
+QStringList pathSegments(const QString &baseUrl)
+{
+    QString path = QUrl(baseUrl).path();
+    path.remove(QStringLiteral(".."));
+    return path.split(u'/', Qt::SkipEmptyParts);
+}
+
+} // namespace
+
+ImageLibrary::ImageLibrary(QNetworkAccessManager *network,
+                           storage::ImageRepository *images,
+                           storage::CatalogRepository *catalog,
+                           QString libraryDir,
+                           QString fallbackLanguage,
+                           QObject *parent)
+    : QObject(parent)
+    , m_network(network)
+    , m_images(images)
+    , m_catalog(catalog)
+    , m_libraryDir(std::move(libraryDir))
+    , m_fallbackLanguage(std::move(fallbackLanguage))
+{
+    for (const storage::ImageRecord &record : m_images->loadAll())
+        m_records.insert(recordKey(record.sourceUrl, record.quality), record);
+
+    m_pauseTimer.setSingleShot(true);
+    m_pauseTimer.setInterval(kBackgroundPauseMs);
+    connect(&m_pauseTimer, &QTimer::timeout, this, &ImageLibrary::pump);
+}
+
+QString ImageLibrary::recordKey(const QString &baseUrl, const QString &quality)
+{
+    return quality + u'|' + baseUrl;
+}
+
+QString ImageLibrary::relativePathFor(const QString &baseUrl, const QString &quality, const QString &extension)
+{
+    const QUrl url(baseUrl);
+    const QString source = url.host() == kTcgdexHost ? QStringLiteral("tcgdex") : url.host();
+    const QString path = pathSegments(baseUrl).join(u'/');
+    // Cartas: fonte/idioma/série/coleção/número/qualidade.webp
+    // Coleções: sets/fonte/idioma/série/coleção/logo.webp
+    if (isCardQuality(quality))
+        return source + u'/' + path + u'/' + quality + u'.' + extension;
+    return QStringLiteral("sets/") + source + u'/' + path + u'.' + extension;
+}
+
+QString ImageLibrary::downloadUrlFor(const QString &baseUrl, const QString &quality, const QString &extension)
+{
+    if (isCardQuality(quality))
+        return baseUrl + u'/' + quality + u'.' + extension;
+    return baseUrl + u'.' + extension;
+}
+
+QString ImageLibrary::fallbackUrl(const QString &baseUrl, const QString &fallbackLanguage)
+{
+    if (fallbackLanguage.isEmpty())
+        return {};
+    QUrl url(baseUrl);
+    if (url.host() != kTcgdexHost)
+        return {};
+    // O primeiro trecho do caminho é o idioma: /pt/xy/xy6/1
+    QStringList segments = url.path().split(u'/', Qt::SkipEmptyParts);
+    if (segments.size() < 2 || segments.first() == fallbackLanguage || segments.first() == u"univ")
+        return {};
+    segments.first() = fallbackLanguage;
+    url.setPath(u'/' + segments.join(u'/'));
+    return url.toString();
+}
+
+bool ImageLibrary::adoptLegacyCache(const QString &legacyDir, const QString &libraryDir)
+{
+    // O cache antigo espelhava o caminho da URL do TCGdex: pt/xy/xy6/1/low.webp
+    const QString target = libraryDir + QStringLiteral("/tcgdex");
+    if (!QFileInfo::exists(legacyDir) || QFileInfo::exists(target))
+        return false;
+    QDir().mkpath(libraryDir);
+    return QDir().rename(legacyDir, target);
+}
+
+storage::ImageRecord ImageLibrary::makeRecord(const QString &baseUrl, const QString &quality) const
+{
+    storage::ImageRecord record;
+    record.sourceUrl = baseUrl;
+    record.quality = quality;
+    record.filePath = relativePathFor(baseUrl, quality);
+    const QStringList segments = pathSegments(baseUrl);
+    if (!segments.isEmpty())
+        record.language = segments.first();
+    if (isCardQuality(quality)) {
+        // idioma/série/coleção/número -> carta "coleção-número"
+        record.ownerType = QStringLiteral("card");
+        if (segments.size() >= 4)
+            record.ownerId = segments.at(segments.size() - 2) + u'-' + segments.last();
+    } else {
+        // idioma/série/coleção/logo -> coleção
+        record.ownerType = QStringLiteral("set");
+        if (segments.size() >= 2)
+            record.ownerId = segments.at(segments.size() - 2);
+    }
+    return record;
+}
+
+bool ImageLibrary::isKnownUnavailable(const QString &key) const
+{
+    const auto it = m_records.constFind(key);
+    if (it == m_records.cend() || it->status != kStatusUnavailable)
+        return false;
+    // Depois de um tempo, tenta de novo: a fonte pode ter publicado a imagem
+    return it->fetchedAt.isValid()
+        && it->fetchedAt > QDateTime::currentDateTimeUtc().addDays(-kUnavailableRetryDays);
+}
+
+QString ImageLibrary::fileFor(const QString &baseUrl, const QString &quality, State *state)
+{
+    auto setState = [state](State value) {
+        if (state)
+            *state = value;
+    };
+    if (baseUrl.isEmpty()) {
+        setState(State::Unavailable);
+        return {};
+    }
+
+    const QString key = recordKey(baseUrl, quality);
+    const auto it = m_records.constFind(key);
+    if (it != m_records.cend() && it->status == kStatusOk) {
+        const QString file = m_libraryDir + u'/' + it->filePath;
+        if (QFileInfo::exists(file)) {
+            setState(State::Ready);
+            return file;
+        }
+        m_records.remove(key); // arquivo sumiu da pasta: baixa de novo (R4)
+    }
+    if (isKnownUnavailable(key)) {
+        setState(State::Unavailable);
+        return {};
+    }
+
+    // Arquivo já na pasta mas sem registro (cache antigo): registra agora
+    storage::ImageRecord record = makeRecord(baseUrl, quality);
+    const QFileInfo existing(m_libraryDir + u'/' + record.filePath);
+    if (existing.exists() && existing.size() > 0) {
+        record.bytes = existing.size();
+        record.status = kStatusOk;
+        record.fetchedAt = QDateTime::currentDateTimeUtc();
+        m_images->upsert(record);
+        m_records.insert(key, record);
+        setState(State::Ready);
+        return existing.absoluteFilePath();
+    }
+
+    enqueue(baseUrl, quality, true);
+    setState(State::Loading);
+    return {};
+}
+
+void ImageLibrary::enqueue(const QString &baseUrl, const QString &quality, bool visible)
+{
+    const QString key = recordKey(baseUrl, quality);
+    if (m_pending.contains(key)) {
+        if (!visible)
+            return;
+        // Voltou a ficar visível: vai para o topo da pilha de visíveis.
+        // Se não está em nenhuma fila, já está em andamento: nada a fazer.
+        auto sameKey = [&](const Request &r) { return r.baseUrl == baseUrl && r.quality == quality; };
+        const qsizetype queued = m_visible.removeIf(sameKey) + m_background.removeIf(sameKey);
+        if (queued > 0) {
+            m_visible.append({baseUrl, quality, false});
+            pump();
+        }
+        return;
+    }
+    m_pending.insert(key);
+    if (visible)
+        m_visible.append({baseUrl, quality, false});
+    else
+        m_background.append({baseUrl, quality, false});
+    pump();
+}
+
+void ImageLibrary::pump()
+{
+    while (m_inFlight < kMaxParallelVisible && !m_visible.isEmpty())
+        start(m_visible.takeLast(), false);
+
+    if (!m_backgroundEnabled || !m_visible.isEmpty())
+        return;
+    if (m_backgroundInFlight >= kMaxParallelBackground || m_pauseTimer.isActive())
+        return;
+    if (m_background.isEmpty())
+        refillBackground();
+    if (m_background.isEmpty())
+        return;
+
+    start(m_background.takeFirst(), true);
+    m_pauseTimer.start(kBackgroundPauseMs); // intervalo explícito: a espera por 429/503 muda o do timer
+}
+
+void ImageLibrary::start(const Request &request, bool background)
+{
+    ++m_inFlight;
+    if (background)
+        ++m_backgroundInFlight;
+    const QString source = request.useFallback ? fallbackUrl(request.baseUrl, m_fallbackLanguage) : request.baseUrl;
+
+    const QString extension = request.usePng ? QStringLiteral("png") : QStringLiteral("webp");
+    QNetworkRequest networkRequest(QUrl(downloadUrlFor(source, request.quality, extension)));
+    networkRequest.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("VxCardBinder"));
+    networkRequest.setTransferTimeout(30'000);
+    QNetworkReply *reply = m_network->get(networkRequest);
+
+    connect(reply, &QNetworkReply::finished, this, [this, reply, request, background] {
+        reply->deleteLater();
+        --m_inFlight;
+        if (background)
+            --m_backgroundInFlight;
+
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status == 429 || status == 503) {
+            // Fonte pediu para desacelerar: não marca como indisponível;
+            // volta para a fila e o segundo plano pausa (regra R3)
+            m_backoffMs = qBound(kMinBackoffMs, m_backoffMs * 2, kMaxBackoffMs);
+            qCInfo(lcImages) << "fonte sobrecarregada; aguardando" << m_backoffMs << "ms";
+            QTimer::singleShot(m_backoffMs, this, [this, request, background] {
+                if (background)
+                    m_background.prepend(request);
+                else
+                    m_visible.prepend(request); // fim da pilha: sai por último
+                pump();
+            });
+            m_pauseTimer.start(m_backoffMs);
+            return;
+        }
+        m_backoffMs = 0;
+
+        const QByteArray bytes = reply->error() == QNetworkReply::NoError ? reply->readAll() : QByteArray();
+        const bool ok = looksLikeImage(bytes);
+        if (!ok && !isCardQuality(request.quality) && !request.usePng) {
+            // Alguns logos e símbolos de coleção só existem em PNG
+            Request retry = request;
+            retry.usePng = true;
+            start(retry, background);
+            return;
+        }
+        if (!ok && !request.useFallback && !fallbackUrl(request.baseUrl, m_fallbackLanguage).isEmpty()) {
+            // Regra R1: imagem que não abre no idioma original vem do idioma de reserva
+            Request retry = request;
+            retry.useFallback = true;
+            retry.usePng = false;
+            start(retry, background);
+            return;
+        }
+        finish(request, bytes, ok);
+    });
+}
+
+void ImageLibrary::finish(const Request &request, const QByteArray &bytes, bool ok)
+{
+    storage::ImageRecord record = makeRecord(request.baseUrl, request.quality);
+    record.fetchedAt = QDateTime::currentDateTimeUtc();
+    if (request.usePng)
+        record.filePath = relativePathFor(request.baseUrl, request.quality, QStringLiteral("png"));
+    if (ok) {
+        const QString file = m_libraryDir + u'/' + record.filePath;
+        QDir().mkpath(QFileInfo(file).absolutePath());
+        QSaveFile out(file);
+        if (out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size() && out.commit()) {
+            record.status = kStatusOk;
+            record.bytes = bytes.size();
+        } else {
+            qCWarning(lcImages) << "falha ao gravar" << file;
+            record.status = kStatusUnavailable;
+        }
+    } else {
+        record.status = kStatusUnavailable;
+    }
+    if (!m_images->upsert(record))
+        qCWarning(lcImages) << "falha ao registrar imagem" << m_images->lastError();
+
+    const QString key = recordKey(request.baseUrl, request.quality);
+    m_records.insert(key, record);
+    m_pending.remove(key);
+    emit imageReady(request.baseUrl, request.quality);
+
+    if (++m_downloadedTotal % kStatusEvery == 0 && m_backgroundEnabled) {
+        emit statusChanged(tr("Biblioteca de imagens: %1 baixadas nesta sessão, %2 na fila")
+                               .arg(m_downloadedTotal)
+                               .arg(m_background.size()));
+    }
+    pump();
+}
+
+void ImageLibrary::startBackground()
+{
+    m_backgroundEnabled = true;
+    pump();
+}
+
+void ImageLibrary::refillBackground()
+{
+    if (m_backgroundLoaded)
+        return;
+    m_backgroundLoaded = true;
+
+    auto add = [this](const QString &baseUrl, const QString &quality) {
+        if (baseUrl.isEmpty())
+            return;
+        const QString key = recordKey(baseUrl, quality);
+        const auto it = m_records.constFind(key);
+        if (m_pending.contains(key) || (it != m_records.cend() && it->status == kStatusOk) || isKnownUnavailable(key))
+            return;
+        // Arquivo já presente sem registro: registra sem baixar
+        storage::ImageRecord record = makeRecord(baseUrl, quality);
+        const QFileInfo existing(m_libraryDir + u'/' + record.filePath);
+        if (existing.exists() && existing.size() > 0) {
+            record.bytes = existing.size();
+            record.status = kStatusOk;
+            record.fetchedAt = QDateTime::currentDateTimeUtc();
+            m_images->upsert(record);
+            m_records.insert(key, record);
+            return;
+        }
+        m_pending.insert(key);
+        m_background.append({baseUrl, quality, false});
+    };
+
+    // Coleções primeiro (poucas), depois as cartas na ordem do catálogo
+    for (const domain::CardSet &set : m_catalog->loadDisplaySets()) {
+        add(set.logoUrl, QStringLiteral("logo"));
+        add(set.symbolUrl, QStringLiteral("symbol"));
+    }
+    for (const domain::CatalogEntry &entry : m_catalog->loadCatalog())
+        add(entry.card.imageUrl, QStringLiteral("low"));
+
+    emit statusChanged(m_background.isEmpty()
+                           ? tr("Biblioteca de imagens completa.")
+                           : tr("Biblioteca de imagens: %1 imagens na fila de segundo plano").arg(m_background.size()));
+}
+
+} // namespace vx::services

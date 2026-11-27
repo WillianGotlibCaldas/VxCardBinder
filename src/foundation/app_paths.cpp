@@ -43,7 +43,13 @@ QString databaseFilePath()
 
 QString imageCacheDir()
 {
-    return ensureDir(cacheDir() + QStringLiteral("/images"));
+    // Não cria a pasta: ela só existe em instalações antigas, para migração
+    return QDir::cleanPath(cacheDir() + QStringLiteral("/images"));
+}
+
+QString imageLibraryDir()
+{
+    return ensureDir(cacheDir() + QStringLiteral("/library/images"));
 }
 
 } // namespace vx::foundation

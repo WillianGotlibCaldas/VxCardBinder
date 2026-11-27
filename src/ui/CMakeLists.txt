@@ -9,5 +9,5 @@ add_library(vx_ui STATIC
     image_cache.cpp
 )
 target_include_directories(vx_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
-target_link_libraries(vx_ui PUBLIC vx_domain Qt6::Widgets Qt6::Network)
+target_link_libraries(vx_ui PUBLIC vx_domain vx_services Qt6::Widgets)
 vx_set_warnings(vx_ui)

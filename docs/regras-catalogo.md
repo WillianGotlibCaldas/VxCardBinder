@@ -1,7 +1,14 @@
 # VxCardBinder — Regras do catálogo
 
-Regras de negócio sobre de onde vêm os dados das cartas. Toda mudança no
-catálogo deve respeitar estas regras.
+Regras de negócio sobre de onde vêm os dados das cartas e onde ficam
+guardados. Toda mudança no catálogo deve respeitar estas regras.
+
+| Regra | Assunto | Situação |
+|---|---|---|
+| R1 | Português primeiro, inglês como reserva | Implementada |
+| R2 | Tudo o que a fonte devolve fica no banco | Implementada (migração 004) |
+| R3 | Coleta aos poucos, gravando conforme chega | Implementada (`CardDetailCollector`, `ImageLibrary`) |
+| R4 | Biblioteca de imagens | Implementada para `low`, logos e símbolos; `high` aguarda a tela da carta aberta |
 
 ## R1. Português primeiro, inglês como reserva
 
@@ -43,3 +50,75 @@ Onde fica no código:
   (`CatalogRepository::loadCatalog`), com a lista de prioridade definida em
   `src/app/main.cpp`.
 - A reserva de imagem com erro fica em `ui/ImageCache`.
+
+## R2. Tudo o que a fonte devolve fica no banco
+
+Definida em 2026-11-27.
+
+> Todas as informações devolvidas pelos endpoints ficam na base de dados.
+> As imagens ficam numa biblioteca à parte.
+
+1. **JSON original**: cada coleção e cada carta guarda o JSON completo da
+   fonte numa coluna própria (`source_json`), junto com a data da busca
+   (`fetched_at`) e o nível de detalhe (`detail_level`: 1 = item de lista,
+   2 = item dentro da coleção, 3 = detalhe completo). No detalhe da coleção,
+   a lista de cartas não é repetida: cada carta guarda o seu item.
+2. **Colunas só para uso**: um campo vira coluna própria apenas quando o app
+   filtra, ordena ou exibe esse campo (ex.: nome, número, raridade). A coluna
+   nova é preenchida a partir do `source_json` já salvo, numa migração, sem
+   nova requisição.
+3. **Nunca perder dado**: um JSON com menos detalhe não substitui um com mais
+   detalhe (ex.: o item da lista da coleção não apaga o detalhe da carta).
+   Um JSON do mesmo nível substitui o anterior (atualização da fonte).
+4. **Outras respostas**: respostas que não são coleção nem carta (lista de
+   raridades, séries, preços) ficam na tabela `source_documents`
+   (fonte, idioma, endpoint, chave, JSON, data).
+5. **Preço é foto do dia**: preços vêm com a data da busca. Histórico de
+   preços, se for preciso, fica numa tabela própria, sem sobrescrever.
+
+## R3. Coleta aos poucos, gravando conforme chega
+
+Definida em 2026-11-27.
+
+> Não precisa ser tudo de uma vez: conforme as informações forem obtidas,
+> elas vão sendo salvas em seus lugares.
+
+1. **Gravação imediata**: cada resposta é gravada no banco assim que chega,
+   numa transação curta. Nada fica só em memória esperando o fim da carga.
+2. **Prioridade do que está na tela**: o detalhe de uma carta é buscado
+   primeiro quando ela aparece ou é aberta; o resto vem em segundo plano.
+3. **Segundo plano educado**: poucas requisições ao mesmo tempo, com pausa
+   entre lotes, para não sobrecarregar a fonte nem a internet do usuário.
+   O trabalho retoma de onde parou na próxima abertura.
+4. **Sem repetição**: o que já está salvo no nível `detalhe` não é baixado de
+   novo, exceto para atualizar (dado da fonte mais novo, ou busca com mais de
+   30 dias).
+5. **Falha não trava**: uma requisição com erro fica pendente para a próxima
+   rodada; o restante continua.
+6. **Fonte pede calma**: resposta HTTP 429 ou 503 não é falha do dado. O app
+   espera (5 s, dobrando até 2 min) e tenta de novo, sem marcar nada como
+   indisponível.
+
+Valores atuais: cartas visíveis até 4 requisições simultâneas; segundo plano
+2 simultâneas com 250 ms de pausa (detalhes) e 300 ms (imagens).
+
+## R4. Biblioteca de imagens
+
+Definida em 2026-11-27.
+
+1. **Fora do banco**: as imagens são arquivos numa biblioteca própria em
+   `%LOCALAPPDATA%\VxCardBinder\library\images\`, organizada por
+   `fonte\idioma\coleção\número\qualidade.webp`. Logos e símbolos de coleção
+   ficam na mesma biblioteca, em `sets\`.
+2. **Banco sabe o que existe**: a tabela `images` registra cada imagem
+   (dono, qualidade, URL de origem, caminho do arquivo, tamanho, situação,
+   data). A tela consulta o banco, não a pasta.
+3. **Qualidades**: `low` para a grade e `high` para a carta aberta. As duas
+   seguem a regra R3: primeiro o que está na tela, depois em segundo plano.
+4. **Não é cache**: a biblioteca não é apagada automaticamente. Arquivo que
+   sumir da pasta é baixado de novo quando for preciso.
+5. **Reserva de idioma**: a regra R1 também vale para imagens.
+6. **Formato**: o padrão é WebP; logos e símbolos que não existem em WebP
+   são buscados em PNG.
+7. **Indisponível**: imagem que não existe na fonte fica registrada como
+   `unavailable` e só é tentada de novo depois de 30 dias.

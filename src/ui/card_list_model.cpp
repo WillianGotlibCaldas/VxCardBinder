@@ -103,6 +103,26 @@ void CardListModel::markRaritiesChecked(const QString &language)
         emit dataChanged(index(first), index(last), {RarityRole, DetailsLoadedRole});
 }
 
+void CardListModel::applyCardDetails(const QList<domain::Card> &cards)
+{
+    int first = -1;
+    int last = -1;
+    for (const domain::Card &detail : cards) {
+        const auto it = m_rowByKey.constFind(domain::catalogKey(detail.language, detail.id));
+        if (it == m_rowByKey.cend())
+            continue; // carta exibida em outro idioma: nada muda na tela
+        domain::Card &card = m_entries[*it].card;
+        card.rarity = detail.rarity == u"None" ? QString() : detail.rarity;
+        card.category = detail.category;
+        card.illustrator = detail.illustrator;
+        card.detailsLoaded = true;
+        first = first < 0 ? *it : qMin(first, *it);
+        last = qMax(last, *it);
+    }
+    if (first >= 0)
+        emit dataChanged(index(first), index(last), {RarityRole, DetailsLoadedRole, Qt::ToolTipRole});
+}
+
 void CardListModel::notifyImageReady(const QString &imageUrl)
 {
     for (auto it = m_rowsByImage.constFind(imageUrl); it != m_rowsByImage.cend() && it.key() == imageUrl; ++it) {

@@ -62,6 +62,7 @@ private:
     int m_failures = 0;
     int m_rarityFailures = 0;
     QHash<QString, int> m_attempts; // tentativas com falha por coleção/raridade
+    int m_waitingRetries = 0;       // novas tentativas agendadas (fonte sobrecarregada)
 
     QStringList m_pendingSets;
     QHash<QString, int> m_setPositions;
