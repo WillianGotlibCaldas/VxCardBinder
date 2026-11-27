@@ -1,0 +1,148 @@
+#include "storage/database.h"
+
+#include <QFile>
+#include <QSqlError>
+#include <QSqlQuery>
+#include <QStringList>
+
+namespace vx::storage {
+
+namespace {
+
+// Migrações em ordem. A posição + 1 é a versão do esquema.
+const QStringList kMigrations = {
+    QStringLiteral(":/vx/storage/migrations/001_inicial.sql"),
+};
+
+void setError(QString *error, const QString &message)
+{
+    if (error)
+        *error = message;
+}
+
+// Divide o script em comandos. Basta para nossas migrações (sem triggers).
+QStringList splitStatements(const QString &script)
+{
+    QStringList lines;
+    for (const QString &line : script.split(u'\n')) {
+        if (!line.trimmed().startsWith(QStringLiteral("--")))
+            lines << line;
+    }
+
+    QStringList statements;
+    for (const QString &part : lines.join(u'\n').split(u';')) {
+        const QString statement = part.trimmed();
+        if (!statement.isEmpty())
+            statements << statement;
+    }
+    return statements;
+}
+
+} // namespace
+
+Database::Database(QString connectionName)
+    : m_connectionName(std::move(connectionName))
+{
+}
+
+Database::~Database()
+{
+    close();
+}
+
+bool Database::open(const QString &filePath, QString *error)
+{
+    close();
+
+    QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_connectionName);
+    db.setDatabaseName(filePath);
+    if (!db.open()) {
+        setError(error, QStringLiteral("Não foi possível abrir o banco: %1").arg(db.lastError().text()));
+        return false;
+    }
+
+    {
+        // Escopo próprio: um comando ainda aberto impediria o commit da migração.
+        QSqlQuery query(db);
+        query.exec(QStringLiteral("PRAGMA foreign_keys = ON"));
+        query.exec(QStringLiteral("PRAGMA journal_mode = WAL"));
+        query.finish();
+    }
+
+    return migrate(error);
+}
+
+void Database::close()
+{
+    if (!QSqlDatabase::contains(m_connectionName))
+        return;
+    {
+        QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
+        db.close();
+    }
+    QSqlDatabase::removeDatabase(m_connectionName);
+}
+
+QSqlDatabase Database::connection() const
+{
+    return QSqlDatabase::database(m_connectionName, false);
+}
+
+int Database::schemaVersion() const
+{
+    QSqlQuery query(connection());
+    if (query.exec(QStringLiteral("PRAGMA user_version")) && query.next())
+        return query.value(0).toInt();
+    return -1;
+}
+
+int Database::latestSchemaVersion()
+{
+    return static_cast<int>(kMigrations.size());
+}
+
+bool Database::migrate(QString *error)
+{
+    QSqlDatabase db = connection();
+    const int current = schemaVersion();
+    if (current < 0) {
+        setError(error, QStringLiteral("Não foi possível ler a versão do esquema."));
+        return false;
+    }
+    if (current > latestSchemaVersion()) {
+        setError(error, QStringLiteral("O banco é de uma versão mais nova do programa (esquema %1).").arg(current));
+        return false;
+    }
+
+    for (int version = current + 1; version <= latestSchemaVersion(); ++version) {
+        QFile file(kMigrations.at(version - 1));
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            setError(error, QStringLiteral("Migração não encontrada: %1").arg(file.fileName()));
+            return false;
+        }
+        const QString script = QString::fromUtf8(file.readAll());
+
+        db.transaction();
+        QSqlQuery query(db);
+        for (const QString &statement : splitStatements(script)) {
+            if (!query.exec(statement)) {
+                const QString message = QStringLiteral("Falha na migração %1: %2")
+                                            .arg(version)
+                                            .arg(query.lastError().text());
+                db.rollback();
+                setError(error, message);
+                return false;
+            }
+        }
+        // PRAGMA não aceita parâmetro; a versão é um inteiro nosso.
+        query.exec(QStringLiteral("PRAGMA user_version = %1").arg(version));
+        query.finish();
+        if (!db.commit()) {
+            setError(error, QStringLiteral("Falha ao gravar a migração %1: %2").arg(version).arg(db.lastError().text()));
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace vx::storage

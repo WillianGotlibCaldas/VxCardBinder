@@ -1,0 +1,9 @@
+# vx_catalog_sources - importadores de catálogo (API TCGdex)
+
+add_library(vx_catalog_sources STATIC
+    tcgdex_client.h
+    tcgdex_client.cpp
+)
+target_include_directories(vx_catalog_sources PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
+target_link_libraries(vx_catalog_sources PUBLIC vx_domain Qt6::Core Qt6::Network)
+vx_set_warnings(vx_catalog_sources)

@@ -1,0 +1,18 @@
+# vx_storage - banco SQLite, migrações e repositórios
+
+add_library(vx_storage STATIC
+    database.h
+    database.cpp
+    catalog_repository.h
+    catalog_repository.cpp
+)
+target_include_directories(vx_storage PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
+target_link_libraries(vx_storage PUBLIC vx_domain Qt6::Core Qt6::Sql)
+vx_set_warnings(vx_storage)
+
+# Scripts SQL embutidos como recurso Qt
+qt_add_resources(vx_storage "vx_storage_migrations"
+    PREFIX "/vx/storage"
+    FILES
+        migrations/001_inicial.sql
+)

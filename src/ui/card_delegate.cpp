@@ -1,0 +1,114 @@
+#include "ui/card_delegate.h"
+
+#include "ui/card_list_model.h"
+#include "ui/image_cache.h"
+
+#include <QPainter>
+#include <QPainterPath>
+
+namespace vx::ui {
+
+namespace {
+
+constexpr int kImageWidth = 180;
+constexpr int kImageHeight = 251; // proporção da carta física (63 x 88 mm)
+constexpr int kPadding = 8;
+constexpr int kHeaderHeight = 38;
+constexpr int kFooterHeight = 24;
+constexpr int kGap = 4;
+constexpr qreal kRadius = 8.0;
+
+} // namespace
+
+CardDelegate::CardDelegate(ImageCache *images, QObject *parent)
+    : QStyledItemDelegate(parent)
+    , m_images(images)
+{
+}
+
+QSize CardDelegate::cellSize()
+{
+    return {kImageWidth + 2 * kPadding,
+            kPadding + kHeaderHeight + kGap + kImageHeight + kGap + kFooterHeight + kPadding};
+}
+
+QSize CardDelegate::sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const
+{
+    return cellSize();
+}
+
+void CardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const
+{
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing);
+    painter->setRenderHint(QPainter::SmoothPixmapTransform);
+
+    const QPalette &palette = option.palette;
+    const QRectF cell = QRectF(option.rect).adjusted(2, 2, -2, -2);
+    const bool selected = option.state & QStyle::State_Selected;
+    const bool hovered = option.state & QStyle::State_MouseOver;
+
+    // Fundo do bolso
+    painter->setPen(QPen(selected ? palette.highlight().color() : palette.mid().color(), selected ? 2.0 : 1.0));
+    painter->setBrush(hovered ? palette.alternateBase() : palette.base());
+    painter->drawRoundedRect(cell, kRadius, kRadius);
+
+    const QRect content = option.rect.adjusted(kPadding, kPadding, -kPadding, -kPadding);
+    const QRect header(content.left(), content.top(), content.width(), kHeaderHeight);
+    const QRect imageRect(content.left(), header.bottom() + 1 + kGap, content.width(), kImageHeight);
+    const QRect footer(content.left(), imageRect.bottom() + 1 + kGap, content.width(), kFooterHeight);
+
+    // Topo: coleção (negrito) + numeração
+    QFont setFont = option.font;
+    setFont.setBold(true);
+    const QFontMetrics setMetrics(setFont);
+    const QString setName = setMetrics.elidedText(index.data(CardListModel::SetNameRole).toString(),
+                                                  Qt::ElideRight, header.width());
+    painter->setFont(setFont);
+    painter->setPen(palette.text().color());
+    painter->drawText(QRect(header.left(), header.top(), header.width(), header.height() / 2),
+                      Qt::AlignHCenter | Qt::AlignVCenter, setName);
+
+    painter->setFont(option.font);
+    painter->setPen(palette.placeholderText().color());
+    painter->drawText(QRect(header.left(), header.top() + header.height() / 2, header.width(), header.height() / 2),
+                      Qt::AlignHCenter | Qt::AlignVCenter, index.data(CardListModel::NumberRole).toString());
+
+    // Meio: imagem
+    ImageCache::State state = ImageCache::State::Unavailable;
+    const QPixmap pixmap = m_images->pixmap(index.data(CardListModel::ImageUrlRole).toString(), &state);
+    if (!pixmap.isNull()) {
+        const QSize scaled = pixmap.size().scaled(imageRect.size(), Qt::KeepAspectRatio);
+        const QRect target(imageRect.left() + (imageRect.width() - scaled.width()) / 2,
+                           imageRect.top() + (imageRect.height() - scaled.height()) / 2,
+                           scaled.width(), scaled.height());
+        QPainterPath clip;
+        clip.addRoundedRect(target, 6, 6);
+        painter->setClipPath(clip);
+        painter->drawPixmap(target, pixmap);
+        painter->setClipping(false);
+    } else {
+        painter->setPen(QPen(palette.mid().color(), 1.0, Qt::DashLine));
+        painter->setBrush(palette.window());
+        painter->drawRoundedRect(QRectF(imageRect).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6);
+        painter->setPen(palette.placeholderText().color());
+        const QString text = state == ImageCache::State::Loading ? tr("Carregando...") : tr("Sem imagem");
+        painter->drawText(imageRect.adjusted(6, 6, -6, -6), Qt::AlignCenter | Qt::TextWordWrap,
+                          index.data(Qt::DisplayRole).toString() + u"\n\n" + text);
+    }
+
+    // Rodapé: raridade
+    QString rarity = index.data(CardListModel::RarityRole).toString();
+    if (!index.data(CardListModel::DetailsLoadedRole).toBool())
+        rarity = tr("...");
+    else if (rarity.isEmpty() || rarity == u"None")
+        rarity = tr("Sem raridade");
+    painter->setFont(option.font);
+    painter->setPen(palette.text().color());
+    painter->drawText(footer, Qt::AlignHCenter | Qt::AlignVCenter,
+                      option.fontMetrics.elidedText(rarity, Qt::ElideRight, footer.width()));
+
+    painter->restore();
+}
+
+} // namespace vx::ui

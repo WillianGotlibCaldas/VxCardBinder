@@ -1,0 +1,13 @@
+# vx_ui - widgets, modelos e delegates da interface
+
+add_library(vx_ui STATIC
+    card_delegate.h
+    card_delegate.cpp
+    card_list_model.h
+    card_list_model.cpp
+    image_cache.h
+    image_cache.cpp
+)
+target_include_directories(vx_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
+target_link_libraries(vx_ui PUBLIC vx_domain Qt6::Widgets Qt6::Network)
+vx_set_warnings(vx_ui)

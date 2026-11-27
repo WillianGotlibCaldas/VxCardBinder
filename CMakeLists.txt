@@ -22,10 +22,30 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Widgets)
+find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Widgets Sql Network Test)
 qt_standard_project_setup()
 
 # Executáveis ficam juntos em build/<preset>/bin
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
+# Avisos e opções de compilador comuns a todos os alvos do projeto
+function(vx_set_warnings target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
+        target_compile_definitions(${target} PRIVATE NOMINMAX)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endfunction()
+
+# Camadas, da base para o topo (ver docs/estrutura-inicial.md)
+add_subdirectory(src/foundation)
+add_subdirectory(src/domain)
+add_subdirectory(src/storage)
+add_subdirectory(src/catalog_sources)
+add_subdirectory(src/services)
+add_subdirectory(src/ui)
 add_subdirectory(src/app)
+
+enable_testing()
+add_subdirectory(tests)

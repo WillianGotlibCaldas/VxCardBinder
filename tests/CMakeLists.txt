@@ -1,0 +1,17 @@
+# Testes automatizados (Qt Test + CTest)
+
+function(vx_add_test name)
+    qt_add_executable(${name} ${ARGN})
+    target_link_libraries(${name} PRIVATE Qt6::Test)
+    vx_set_warnings(${name})
+    add_test(NAME ${name} COMMAND ${name})
+endfunction()
+
+vx_add_test(tst_catalog_repository storage/tst_catalog_repository.cpp)
+target_link_libraries(tst_catalog_repository PRIVATE vx_storage)
+
+vx_add_test(tst_tcgdex_parser catalog_sources/tst_tcgdex_parser.cpp)
+target_link_libraries(tst_tcgdex_parser PRIVATE vx_catalog_sources)
+
+vx_add_test(tst_card_list_model ui/tst_card_list_model.cpp)
+target_link_libraries(tst_card_list_model PRIVATE vx_ui)

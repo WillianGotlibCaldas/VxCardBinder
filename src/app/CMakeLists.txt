@@ -9,10 +9,13 @@ qt_add_executable(VxCardBinder WIN32
 target_compile_definitions(VxCardBinder PRIVATE
     VXCARDBINDER_VERSION="${PROJECT_VERSION}"
 )
+vx_set_warnings(VxCardBinder)
 
-if(MSVC)
-    target_compile_options(VxCardBinder PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
-    target_compile_definitions(VxCardBinder PRIVATE NOMINMAX)
-endif()
-
-target_link_libraries(VxCardBinder PRIVATE Qt6::Widgets)
+target_link_libraries(VxCardBinder PRIVATE
+    vx_foundation
+    vx_storage
+    vx_catalog_sources
+    vx_services
+    vx_ui
+    Qt6::Widgets
+)
