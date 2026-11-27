@@ -26,6 +26,7 @@ Catálogo e fichário virtual de cartas colecionáveis (TCG: Pokémon, Magic, Yu
 
 - [Estrutura inicial (proposta)](docs/estrutura-inicial.md): domínio, camadas, pastas e ordem de implementação.
 - [Análise do VxReader](docs/analise-vxreader.md): estudo de referência de um app Qt existente.
+- [Regras do catálogo](docs/regras-catalogo.md): de onde vêm os dados das cartas (português primeiro, inglês como reserva).
 
 ## Licença
 

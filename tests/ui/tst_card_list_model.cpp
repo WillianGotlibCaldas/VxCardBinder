@@ -1,4 +1,5 @@
 #include "ui/card_list_model.h"
+#include "ui/image_cache.h"
 
 #include <QSignalSpy>
 #include <QTest>
@@ -48,7 +49,19 @@ private slots:
         QVERIFY(model.index(0).data(CardListModel::DetailsLoadedRole).toBool());
         QVERIFY(model.index(1).data(CardListModel::RarityRole).toString().isEmpty());
         QVERIFY(!model.index(1).data(CardListModel::DetailsLoadedRole).toBool());
-        QCOMPARE(model.index(0).data(CardListModel::SetKeyRole).toString(), QStringLiteral("pt/X1"));
+        QCOMPARE(model.index(0).data(CardListModel::SetKeyRole).toString(), QStringLiteral("X1"));
+        QCOMPARE(model.index(1).data(CardListModel::LanguageRole).toString(), QStringLiteral("en"));
+    }
+
+    void imageFallbackUrl()
+    {
+        using vx::ui::ImageCache;
+        QCOMPARE(ImageCache::fallbackUrl(QStringLiteral("https://assets.tcgdex.net/pt/xy/xy6/1"), QStringLiteral("en")),
+                 QStringLiteral("https://assets.tcgdex.net/en/xy/xy6/1"));
+        QCOMPARE(ImageCache::fallbackUrl(QStringLiteral("https://assets.tcgdex.net/pt-br/tcgp/A1/001"), QStringLiteral("en")),
+                 QStringLiteral("https://assets.tcgdex.net/en/tcgp/A1/001"));
+        QVERIFY(ImageCache::fallbackUrl(QStringLiteral("https://assets.tcgdex.net/en/xy/xy6/1"), QStringLiteral("en")).isEmpty());
+        QVERIFY(ImageCache::fallbackUrl(QStringLiteral("https://assets.tcgdex.net/pt/xy/xy6/1"), QString()).isEmpty());
     }
 
     void markRaritiesChecked()

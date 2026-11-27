@@ -25,12 +25,27 @@ int costInKb(const QPixmap &pixmap)
 
 } // namespace
 
-ImageCache::ImageCache(QNetworkAccessManager *network, QString cacheDir, QObject *parent)
+ImageCache::ImageCache(QNetworkAccessManager *network, QString cacheDir, QString fallbackLanguage, QObject *parent)
     : QObject(parent)
     , m_network(network)
     , m_cacheDir(std::move(cacheDir))
+    , m_fallbackLanguage(std::move(fallbackLanguage))
 {
     m_memory.setMaxCost(kMemoryBudgetKb);
+}
+
+QString ImageCache::fallbackUrl(const QString &baseUrl, const QString &fallbackLanguage)
+{
+    if (fallbackLanguage.isEmpty())
+        return {};
+    QUrl url(baseUrl);
+    // O primeiro trecho do caminho é o idioma: /pt/xy/xy6/1
+    QStringList segments = url.path().split(u'/', Qt::SkipEmptyParts);
+    if (segments.size() < 2 || segments.first() == fallbackLanguage)
+        return {};
+    segments.first() = fallbackLanguage;
+    url.setPath(u'/' + segments.join(u'/'));
+    return url.toString();
 }
 
 QString ImageCache::filePathFor(const QString &baseUrl) const
@@ -93,7 +108,11 @@ void ImageCache::pump()
         const QString baseUrl = m_queue.takeLast();
         ++m_inFlight;
 
-        QNetworkRequest request(QUrl(baseUrl + kQualitySuffix));
+        // O arquivo em disco fica sempre com o nome da URL original
+        const QString sourceUrl = m_usingFallback.contains(baseUrl)
+            ? fallbackUrl(baseUrl, m_fallbackLanguage)
+            : baseUrl;
+        QNetworkRequest request(QUrl(sourceUrl + kQualitySuffix));
         request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("VxCardBinder"));
         request.setTransferTimeout(30'000);
         QNetworkReply *reply = m_network->get(request);
@@ -101,11 +120,21 @@ void ImageCache::pump()
         connect(reply, &QNetworkReply::finished, this, [this, reply, baseUrl] {
             reply->deleteLater();
             --m_inFlight;
-            m_pending.remove(baseUrl);
 
             const QByteArray bytes = reply->error() == QNetworkReply::NoError ? reply->readAll() : QByteArray();
             QImage probe;
-            if (bytes.isEmpty() || !probe.loadFromData(bytes)) {
+            const bool ok = !bytes.isEmpty() && probe.loadFromData(bytes);
+            if (!ok && !m_usingFallback.contains(baseUrl)
+                && !fallbackUrl(baseUrl, m_fallbackLanguage).isEmpty()) {
+                // Regra R1: imagem que não abre no idioma original vem do idioma de reserva
+                m_usingFallback.insert(baseUrl);
+                m_queue.append(baseUrl);
+                pump();
+                return;
+            }
+
+            m_pending.remove(baseUrl);
+            if (!ok) {
                 m_failed.insert(baseUrl);
             } else {
                 const QString file = filePathFor(baseUrl);

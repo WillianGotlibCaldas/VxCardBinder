@@ -13,6 +13,7 @@ namespace {
 const QStringList kMigrations = {
     QStringLiteral(":/vx/storage/migrations/001_inicial.sql"),
     QStringLiteral(":/vx/storage/migrations/002_idioma.sql"),
+    QStringLiteral(":/vx/storage/migrations/003_indices_por_id.sql"),
 };
 
 void setError(QString *error, const QString &message)

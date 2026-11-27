@@ -16,4 +16,5 @@ qt_add_resources(vx_storage "vx_storage_migrations"
     FILES
         migrations/001_inicial.sql
         migrations/002_idioma.sql
+        migrations/003_indices_por_id.sql
 )

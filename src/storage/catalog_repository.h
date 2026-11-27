@@ -36,7 +36,20 @@ public:
 
     int countCardsMissingRarity(const QString &language) const;
 
+    // Idiomas em ordem de preferência para a leitura do catálogo (regra R1,
+    // docs/regras-catalogo.md). Idiomas fora da lista não são exibidos.
+    void setLanguagePriority(QStringList languages) { m_languagePriority = std::move(languages); }
+    QStringList languagePriority() const { return m_languagePriority; }
+
+    // Todas as coleções, como vieram de cada idioma.
     QList<domain::CardSet> loadSets() const;
+
+    // Uma coleção por id, com os dados do idioma preferido; só as que têm
+    // cartas. Ordenadas por série e data de lançamento.
+    QList<domain::CardSet> loadDisplaySets() const;
+
+    // Uma carta por id, na versão do idioma preferido. Imagem ausente é
+    // completada com a do próximo idioma que a tenha.
     QList<domain::CatalogEntry> loadCatalog() const;
 
     QString lastError() const { return m_lastError; }
@@ -45,8 +58,10 @@ private:
     bool fail(const QString &message) const;
     bool inTransaction(const std::function<bool()> &work);
     bool upsertSet(const domain::CardSet &set);
+    bool prepareWithPriority(QSqlQuery &query, const QString &sqlAfterCtes) const;
 
     QSqlDatabase m_db;
+    QStringList m_languagePriority;
     mutable QString m_lastError;
 };
 

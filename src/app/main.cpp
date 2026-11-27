@@ -27,12 +27,15 @@ int main(int argc, char *argv[])
     }
 
     QNetworkAccessManager network;
+    // Regra R1 (docs/regras-catalogo.md): português primeiro, inglês como reserva.
+    // pt-br: TCG Pocket; pt: TCG físico; en: cartas, coleções e imagens que faltam
+    const QStringList languagePriority = {QStringLiteral("pt-br"), QStringLiteral("pt"), QStringLiteral("en")};
+
     vx::storage::CatalogRepository repository(database.connection());
+    repository.setLanguagePriority(languagePriority);
     vx::catalog_sources::TcgdexClient tcgdex(&network);
-    // pt-br: TCG Pocket; pt: TCG físico em português
-    vx::services::CatalogSyncService sync(&tcgdex, &repository,
-                                          {QStringLiteral("pt-br"), QStringLiteral("pt")});
-    vx::ui::ImageCache images(&network, vx::foundation::imageCacheDir());
+    vx::services::CatalogSyncService sync(&tcgdex, &repository, languagePriority);
+    vx::ui::ImageCache images(&network, vx::foundation::imageCacheDir(), QStringLiteral("en"));
 
     MainWindow window(&repository, &sync, &images);
     window.show();

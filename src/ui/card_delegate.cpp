@@ -97,6 +97,26 @@ void CardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, 
                           index.data(Qt::DisplayRole).toString() + u"\n\n" + text);
     }
 
+    // Selo de idioma: carta sem versão em português (regra R1)
+    const QString language = index.data(CardListModel::LanguageRole).toString();
+    if (!language.isEmpty() && !language.startsWith(u"pt")) {
+        QFont badgeFont = option.font;
+        badgeFont.setBold(true);
+        badgeFont.setPointSizeF(qMax(7.0, option.font.pointSizeF() - 1));
+        const QString badgeText = language.toUpper();
+        const QFontMetrics badgeMetrics(badgeFont);
+        const QRect badge(imageRect.right() - badgeMetrics.horizontalAdvance(badgeText) - 14,
+                          imageRect.top() + 6,
+                          badgeMetrics.horizontalAdvance(badgeText) + 10,
+                          badgeMetrics.height() + 2);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(palette.highlight());
+        painter->drawRoundedRect(badge, 4, 4);
+        painter->setFont(badgeFont);
+        painter->setPen(palette.highlightedText().color());
+        painter->drawText(badge, Qt::AlignCenter, badgeText);
+    }
+
     // Rodapé: raridade
     QString rarity = index.data(CardListModel::RarityRole).toString();
     if (!index.data(CardListModel::DetailsLoadedRole).toBool())

@@ -76,19 +76,83 @@ private slots:
     void sameIdInTwoLanguages()
     {
         storage::CatalogRepository repo(m_db.connection());
+        repo.setLanguagePriority({QStringLiteral("pt"), QStringLiteral("en")});
         const domain::CardSet pt = makeSet(QStringLiteral("pt"), QStringLiteral("X1"), 2);
         const domain::CardSet en = makeSet(QStringLiteral("en"), QStringLiteral("X1"), 2);
         QVERIFY(repo.upsertSets({pt, en}));
         QVERIFY(repo.saveSetCards(pt, makeCards(pt, 2)));
         QVERIFY(repo.saveSetCards(en, makeCards(en, 2)));
 
-        QCOMPARE(repo.loadCatalog().size(), 4);
+        // Regra R1: uma carta por id, na versão de maior prioridade
+        const QList<domain::CatalogEntry> entries = repo.loadCatalog();
+        QCOMPARE(entries.size(), 2);
+        QCOMPARE(entries.at(0).card.language, QStringLiteral("pt"));
+        QCOMPARE(entries.at(1).card.language, QStringLiteral("pt"));
         QCOMPARE(repo.countCardsMissingRarity(QStringLiteral("pt")), 2);
+    }
+
+    void fallbackFillsMissingCardsAndImages()
+    {
+        storage::CatalogRepository repo(m_db.connection());
+        repo.setLanguagePriority({QStringLiteral("pt"), QStringLiteral("en")});
+
+        // Coleção X1: pt tem 1 carta sem imagem; en tem 3 cartas com imagem
+        domain::CardSet pt = makeSet(QStringLiteral("pt"), QStringLiteral("X1"), 3);
+        pt.name = QStringLiteral("Nome em português");
+        domain::CardSet en = makeSet(QStringLiteral("en"), QStringLiteral("X1"), 3);
+        en.name = QStringLiteral("English name");
+        // Coleção X2: só existe a lista em pt, sem cartas; cartas só em en
+        domain::CardSet ptEmpty = makeSet(QStringLiteral("pt"), QStringLiteral("X2"), 1);
+        ptEmpty.name = QStringLiteral("Só nome em português");
+        const domain::CardSet enOnly = makeSet(QStringLiteral("en"), QStringLiteral("X2"), 1);
+        QVERIFY(repo.upsertSets({pt, en, ptEmpty, enOnly}));
+
+        QList<domain::Card> ptCards = makeCards(pt, 1);
+        QList<domain::Card> enCards = makeCards(en, 3);
+        for (domain::Card &card : enCards)
+            card.imageUrl = QStringLiteral("https://example.test/en/") + card.id;
+        QVERIFY(repo.saveSetCards(pt, ptCards));
+        QVERIFY(repo.saveSetCards(en, enCards));
+        QVERIFY(repo.saveSetCards(ptEmpty, {}));
+        QVERIFY(repo.saveSetCards(enOnly, makeCards(enOnly, 1)));
+
+        const QList<domain::CatalogEntry> entries = repo.loadCatalog();
+        QCOMPARE(entries.size(), 4);
+
+        // X1-001 em português, com imagem emprestada do inglês
+        QCOMPARE(entries.at(0).card.id, QStringLiteral("X1-001"));
+        QCOMPARE(entries.at(0).card.language, QStringLiteral("pt"));
+        QCOMPARE(entries.at(0).card.imageUrl, QStringLiteral("https://example.test/en/X1-001"));
+        QCOMPARE(entries.at(0).setName, QStringLiteral("Nome em português"));
+        // X1-002 e X1-003 só existem em inglês; nome da coleção segue em português
+        QCOMPARE(entries.at(1).card.language, QStringLiteral("en"));
+        QCOMPARE(entries.at(1).setName, QStringLiteral("Nome em português"));
+        // X2 inteira vem do inglês, com o nome da coleção em português
+        QCOMPARE(entries.at(3).card.setId, QStringLiteral("X2"));
+        QCOMPARE(entries.at(3).card.language, QStringLiteral("en"));
+        QCOMPARE(entries.at(3).setName, QStringLiteral("Só nome em português"));
+
+        const QList<domain::CardSet> sets = repo.loadDisplaySets();
+        QCOMPARE(sets.size(), 2);
+        QCOMPARE(sets.at(0).name, QStringLiteral("Nome em português"));
+        QCOMPARE(sets.at(0).language, QStringLiteral("pt"));
+    }
+
+    void languageOutsidePriorityIsHidden()
+    {
+        storage::CatalogRepository repo(m_db.connection());
+        repo.setLanguagePriority({QStringLiteral("pt")});
+        const domain::CardSet en = makeSet(QStringLiteral("en"), QStringLiteral("X1"), 1);
+        QVERIFY(repo.upsertSets({en}));
+        QVERIFY(repo.saveSetCards(en, makeCards(en, 1)));
+        QVERIFY(repo.loadCatalog().isEmpty());
+        QVERIFY(repo.loadDisplaySets().isEmpty());
     }
 
     void rarityUpdatesSurviveResync()
     {
         storage::CatalogRepository repo(m_db.connection());
+        repo.setLanguagePriority({QStringLiteral("pt")});
         const domain::CardSet set = makeSet(QStringLiteral("pt"), QStringLiteral("X1"), 2);
         QVERIFY(repo.upsertSets({set}));
         QVERIFY(repo.saveSetCards(set, makeCards(set, 2)));
@@ -147,6 +211,7 @@ private slots:
         QCOMPARE(migrated.schemaVersion(), storage::Database::latestSchemaVersion());
 
         storage::CatalogRepository repo(migrated.connection());
+        repo.setLanguagePriority({QStringLiteral("pt-br")});
         const QList<domain::CatalogEntry> entries = repo.loadCatalog();
         QCOMPARE(entries.size(), 1);
         QCOMPARE(entries.first().card.language, QStringLiteral("pt-br"));

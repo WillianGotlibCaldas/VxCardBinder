@@ -30,7 +30,9 @@ QVariant CardListModel::data(const QModelIndex &index, int role) const
     case CardIdRole:
         return entry.card.id;
     case SetKeyRole:
-        return domain::catalogKey(entry.card.language, entry.card.setId);
+        return entry.card.setId;
+    case LanguageRole:
+        return entry.card.language;
     case SetNameRole:
         return entry.setName;
     case NumberRole:

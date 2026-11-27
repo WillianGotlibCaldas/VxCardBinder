@@ -17,7 +17,8 @@ class CardListModel : public QAbstractListModel
 public:
     enum Role {
         CardIdRole = Qt::UserRole + 1,
-        SetKeyRole, // catalogKey(idioma, coleção), usado no filtro
+        SetKeyRole,   // id da coleção (igual em todos os idiomas), usado no filtro
+        LanguageRole, // idioma da versão exibida (regra R1)
         SetNameRole,
         NumberRole,
         RarityRole,

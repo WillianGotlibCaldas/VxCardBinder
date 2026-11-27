@@ -10,24 +10,10 @@
 #include <QLabel>
 #include <QListView>
 #include <QRegularExpression>
-#include <QSet>
 #include <QSortFilterProxyModel>
 #include <QStandardItemModel>
 #include <QStatusBar>
 #include <QToolBar>
-
-namespace {
-
-QString languageLabel(const QString &language)
-{
-    if (language == u"pt")
-        return QObject::tr("Português");
-    if (language == u"pt-br")
-        return QObject::tr("Português (Brasil)");
-    return language;
-}
-
-} // namespace
 
 MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
                        vx::services::CatalogSyncService *sync,
@@ -44,7 +30,7 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     setWindowTitle(QStringLiteral("VxCardBinder"));
     resize(1280, 800);
 
-    // Filtro por coleção: compara a chave inteira (idioma/coleção)
+    // Filtro por coleção: compara o id inteiro da coleção
     m_proxy->setSourceModel(m_model);
     m_proxy->setFilterRole(vx::ui::CardListModel::SetKeyRole);
 
@@ -95,24 +81,18 @@ void MainWindow::rebuildSetFilter()
 {
     const QString previous = m_setFilter->currentData().toString();
 
-    // Só coleções que têm cartas no catálogo
-    QSet<QString> withCards;
-    for (int row = 0; row < m_model->rowCount(); ++row)
-        withCards.insert(m_model->index(row).data(vx::ui::CardListModel::SetKeyRole).toString());
-
     QSignalBlocker blocker(m_setFilter);
     m_setFilter->clear();
     m_setFilter->addItem(tr("Todas as coleções"), QString());
 
+    // Coleções com cartas, já agrupadas por série e na ordem de lançamento
     auto *items = qobject_cast<QStandardItemModel *>(m_setFilter->model());
     QString currentGroup;
-    for (const vx::domain::CardSet &set : m_repository->loadSets()) {
-        const QString key = vx::domain::catalogKey(set.language, set.id);
-        if (!withCards.contains(key))
-            continue;
+    for (const vx::domain::CardSet &set : m_repository->loadDisplaySets()) {
+        const QString key = set.id;
 
-        // Cabeçalho não selecionável por série e idioma
-        const QString group = QStringLiteral("%1 · %2").arg(set.serieName, languageLabel(set.language));
+        // Cabeçalho não selecionável por série
+        const QString group = set.serieName.isEmpty() ? tr("Outras") : set.serieName;
         if (group != currentGroup) {
             currentGroup = group;
             m_setFilter->addItem(group);
