@@ -2,13 +2,15 @@
 
 #include <QMainWindow>
 
-class QComboBox;
 class QLabel;
 class QListView;
 class QSortFilterProxyModel;
+class QSplitter;
 class QStackedWidget;
 class QTimer;
 class QToolBar;
+class QTreeWidget;
+class QTreeWidgetItem;
 
 class MainMenu;
 
@@ -24,8 +26,8 @@ class ImageCache;
 }
 
 // Janela principal do VxCardBinder. Abre no menu principal, que leva à
-// "Coleção" (grade com as cartas do catálogo, filtrável por coleção) ou
-// ao "Deck".
+// "Coleção" (menu lateral com as coleções e, ao lado, a grade com as cartas
+// da coleção escolhida, uma por acabamento) ou ao "Deck".
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -38,6 +40,9 @@ public:
 
     vx::ui::CardListModel *model() const { return m_model; }
 
+    // "2024-10-30" -> "10/2024"; sem data válida, "—".
+    static QString formatReleaseMonth(const QString &isoDate);
+
 public slots:
     void reloadCatalog();
     void showStatus(const QString &message);
@@ -46,15 +51,16 @@ public slots:
     void showDeck();
 
 signals:
-    // Ids das cartas na tela (mais uma tela à frente), para buscar o detalhe
-    // delas primeiro (regra R3).
-    void visibleCardsChanged(const QStringList &cardIds);
+    // Ids das cartas da coleção aberta, para buscar o detalhe (e com ele as
+    // variantes B/F/RF) delas primeiro (regra R3).
+    void priorityCardsChanged(const QStringList &cardIds);
 
 private:
-    void scheduleVisibleCards();
-    void emitVisibleCards();
-    void rebuildSetFilter();
-    void applySetFilter();
+    void schedulePriorityCards();
+    void emitPriorityCards();
+    void rebuildSetTree();
+    void selectSet(QTreeWidgetItem *item);
+    void applySetFilter(const QString &setId);
     void updateCount();
     void updateNavigation();
     QWidget *createDeckPage();
@@ -62,13 +68,14 @@ private:
     vx::storage::CatalogRepository *m_repository;
     QStackedWidget *m_pages;
     MainMenu *m_mainMenu;
+    QSplitter *m_collectionPage;
     QWidget *m_deckPage;
     QToolBar *m_navigationBar;
-    QToolBar *m_filterBar;
     vx::ui::CardListModel *m_model;
     QSortFilterProxyModel *m_proxy;
+    QTreeWidget *m_setTree;
     QListView *m_view;
-    QComboBox *m_setFilter;
     QLabel *m_countLabel;
-    QTimer *m_visibleTimer;
+    QTimer *m_priorityTimer;
+    QString m_currentSetId;
 };

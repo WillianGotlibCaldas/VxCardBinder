@@ -147,6 +147,46 @@ private slots:
         QCOMPARE(sets.at(0).language, QStringLiteral("pt"));
     }
 
+    void variantsComeFromPreferredLanguageThatHasThem()
+    {
+        storage::CatalogRepository repo(m_db.connection());
+        repo.setLanguagePriority({QStringLiteral("pt"), QStringLiteral("pocket"), QStringLiteral("en")});
+        repo.setNormalOnlyLanguages({QStringLiteral("pocket")});
+
+        const domain::CardSet pt = makeSet(QStringLiteral("pt"), QStringLiteral("X1"), 3);
+        const domain::CardSet en = makeSet(QStringLiteral("en"), QStringLiteral("X1"), 3);
+        const domain::CardSet pocket = makeSet(QStringLiteral("pocket"), QStringLiteral("X1"), 3);
+        QVERIFY(repo.upsertSets({pt, en, pocket}));
+
+        // X1-001: pt sem detalhe, en informa B + RF
+        // X1-002: pt informa só F (vence o en)
+        // X1-003: ninguém informa, mas existe no Pocket -> só B
+        QList<domain::Card> ptCards = makeCards(pt, 3);
+        ptCards[1].sourceJson = QStringLiteral(R"({"variants":{"normal":false,"holo":true,"reverse":false}})");
+        ptCards[1].detailLevel = domain::DetailFull;
+        QList<domain::Card> enCards = makeCards(en, 2);
+        for (domain::Card &card : enCards) {
+            card.sourceJson = QStringLiteral(R"({"variants":{"normal":true,"holo":false,"reverse":true}})");
+            card.detailLevel = domain::DetailFull;
+        }
+        QList<domain::Card> pocketCards = makeCards(pocket, 3);
+        pocketCards[0].sourceJson = QStringLiteral(R"({"sem":"variantes"})");
+        QVERIFY2(repo.saveSetCards(pt, ptCards), qPrintable(repo.lastError()));
+        QVERIFY2(repo.saveSetCards(en, enCards), qPrintable(repo.lastError()));
+        QVERIFY2(repo.saveSetCards(pocket, pocketCards), qPrintable(repo.lastError()));
+
+        const QList<domain::CatalogEntry> entries = repo.loadCatalog();
+        QVERIFY2(!entries.isEmpty(), qPrintable(repo.lastError()));
+        QCOMPARE(entries.size(), 3);
+        QCOMPARE(entries.at(0).card.variants, domain::VariantNormal | domain::VariantReverse);
+        QCOMPARE(entries.at(1).card.variants, int(domain::VariantHolo));
+        QCOMPARE(entries.at(2).card.variants, int(domain::VariantNormal));
+
+        // Sem a regra do Pocket, X1-003 fica sem variantes conhecidas
+        repo.setNormalOnlyLanguages({});
+        QCOMPARE(repo.loadCatalog().at(2).card.variants, domain::kVariantsUnknown);
+    }
+
     void languageOutsidePriorityIsHidden()
     {
         storage::CatalogRepository repo(m_db.connection());
