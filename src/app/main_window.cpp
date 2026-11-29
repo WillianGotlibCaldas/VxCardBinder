@@ -58,10 +58,10 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     m_navigationBar->setMovable(false);
     m_navigationBar->addAction(tr("Menu principal"), this, &MainWindow::showMainMenu);
 
-    // Menu lateral: coleções agrupadas por série, com mês/ano de lançamento
+    // Menu lateral: lista única de coleções, com mês/ano de lançamento
     m_setTree->setColumnCount(2);
     m_setTree->setHeaderLabels({tr("Coleção"), tr("Lançamento")});
-    m_setTree->setRootIsDecorated(true);
+    m_setTree->setRootIsDecorated(false);
     m_setTree->setUniformRowHeights(true);
     m_setTree->setSelectionMode(QAbstractItemView::SingleSelection);
     m_setTree->header()->setStretchLastSection(false);
@@ -222,44 +222,20 @@ void MainWindow::rebuildSetTree()
     QSignalBlocker blocker(m_setTree);
     m_setTree->clear();
 
-    // Coleções com cartas, já agrupadas por série e na ordem de lançamento
-    QTreeWidgetItem *serie = nullptr;
-    QString currentGroup;
+    // Lista única de coleções com cartas, da mais recente para a mais antiga
     QTreeWidgetItem *toSelect = nullptr;
-    QTreeWidgetItem *newest = nullptr;
-    QString newestDate;
     for (const vx::domain::CardSet &set : m_repository->loadDisplaySets()) {
-        // Cabeçalho não selecionável por série
-        const QString group = set.serieName.isEmpty() ? tr("Outras") : set.serieName;
-        if (!serie || group != currentGroup) {
-            currentGroup = group;
-            serie = new QTreeWidgetItem(m_setTree, {group});
-            serie->setFlags(Qt::ItemIsEnabled);
-            QFont font = serie->font(0);
-            font.setBold(true);
-            serie->setFont(0, font);
-            serie->setFirstColumnSpanned(true);
-        }
-
-        auto *item = new QTreeWidgetItem(serie, {set.name, formatReleaseMonth(set.releaseDate)});
+        auto *item = new QTreeWidgetItem(m_setTree, {set.name, formatReleaseMonth(set.releaseDate)});
         item->setData(0, kSetIdRole, set.id);
-        item->setToolTip(0, set.name);
+        item->setToolTip(0, set.serieName.isEmpty() ? set.name : set.name + u"\n" + set.serieName);
         item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
-
         if (set.id == previous)
             toSelect = item;
-        if (!set.releaseDate.isEmpty() && set.releaseDate >= newestDate) {
-            newestDate = set.releaseDate;
-            newest = item;
-        }
     }
-    m_setTree->expandAll();
 
-    // Mantém a coleção aberta; na primeira vez, a lançada mais recentemente
+    // Mantém a coleção aberta; na primeira vez, a mais recente (topo da lista)
     if (!toSelect)
-        toSelect = newest;
-    if (!toSelect && serie && serie->childCount() > 0)
-        toSelect = serie->child(0);
+        toSelect = m_setTree->topLevelItem(0);
 
     if (toSelect) {
         m_setTree->setCurrentItem(toSelect);
@@ -275,7 +251,7 @@ void MainWindow::selectSet(QTreeWidgetItem *item)
         return;
     const QString setId = item->data(0, kSetIdRole).toString();
     if (setId.isEmpty())
-        return; // cabeçalho de série
+        return;
     applySetFilter(setId);
 }
 

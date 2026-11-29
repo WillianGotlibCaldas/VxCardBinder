@@ -42,6 +42,9 @@ const QString kPriorityCtes = QStringLiteral(
 const QString kSetOrder = QStringLiteral(
     "ds.serie_date, COALESCE(ds.serie_id, ds.id), COALESCE(ds.release_date, '9999'), ds.id");
 
+// Menu lateral: lista única, da coleção mais recente para a mais antiga
+const QString kSetNewestFirst = QStringLiteral("COALESCE(ds.release_date, '0000') DESC, ds.id");
+
 } // namespace
 
 bool CatalogRepository::prepareWithPriority(QSqlQuery &query, const QString &sqlAfterCtes) const
@@ -474,7 +477,7 @@ QList<domain::CardSet> CatalogRepository::loadDisplaySets() const
         "       ds.symbol_url, ds.card_count_total, ds.card_count_official, ds.position"
         " FROM ordered_set ds"
         " WHERE EXISTS (SELECT 1 FROM cards c JOIN prio p ON p.language = c.language WHERE c.set_id = ds.id)"
-        " ORDER BY ") + kSetOrder);
+        " ORDER BY ") + kSetNewestFirst);
     if (!prepared)
         return sets;
     if (!query.exec()) {

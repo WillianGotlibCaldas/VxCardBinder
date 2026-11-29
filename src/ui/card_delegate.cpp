@@ -2,9 +2,11 @@
 
 #include "ui/card_list_model.h"
 #include "ui/image_cache.h"
+#include "ui/rarity_symbol.h"
 
 #include <QPainter>
 #include <QPainterPath>
+#include <QtMath>
 
 namespace vx::ui {
 
@@ -97,35 +99,6 @@ void CardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, 
                           index.data(Qt::DisplayRole).toString() + u"\n\n" + text);
     }
 
-    // TAG do acabamento no topo da carta: B (básica), F (foil), RF (reverse foil)
-    const QString tag = index.data(CardListModel::VariantTagRole).toString();
-    if (!tag.isEmpty()) {
-        QFont tagFont = option.font;
-        tagFont.setBold(true);
-        const QFontMetrics tagMetrics(tagFont);
-        const int tagWidth = qMax(tagMetrics.horizontalAdvance(tag) + 12, tagMetrics.height() + 6);
-        const QRect tagRect(imageRect.left() + 6, imageRect.top() + 6, tagWidth, tagMetrics.height() + 4);
-
-        QColor fill;
-        switch (index.data(CardListModel::VariantRole).toInt()) {
-        case domain::VariantHolo:
-            fill = QColor(0xB8, 0x86, 0x0B); // dourado
-            break;
-        case domain::VariantReverse:
-            fill = QColor(0x6A, 0x4C, 0xB8); // violeta
-            break;
-        default:
-            fill = QColor(0x4A, 0x55, 0x60); // cinza
-            break;
-        }
-        painter->setPen(QPen(QColor(255, 255, 255, 200), 1.0));
-        painter->setBrush(fill);
-        painter->drawRoundedRect(QRectF(tagRect).adjusted(0.5, 0.5, -0.5, -0.5), 4, 4);
-        painter->setFont(tagFont);
-        painter->setPen(Qt::white);
-        painter->drawText(tagRect, Qt::AlignCenter, tag);
-    }
-
     // Selo de idioma: carta sem versão em português (regra R1)
     const QString language = index.data(CardListModel::LanguageRole).toString();
     if (!language.isEmpty() && !language.startsWith(u"pt")) {
@@ -146,16 +119,65 @@ void CardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, 
         painter->drawText(badge, Qt::AlignCenter, badgeText);
     }
 
-    // Rodapé: raridade
-    QString rarity = index.data(CardListModel::RarityRole).toString();
-    if (!index.data(CardListModel::DetailsLoadedRole).toBool())
-        rarity = tr("...");
-    else if (rarity.isEmpty() || rarity == u"None")
-        rarity = tr("Sem raridade");
-    painter->setFont(option.font);
-    painter->setPen(palette.text().color());
-    painter->drawText(footer, Qt::AlignHCenter | Qt::AlignVCenter,
-                      option.fontMetrics.elidedText(rarity, Qt::ElideRight, footer.width()));
+    // Rodapé: ícone da raridade + TAG do acabamento (B, F, RF), centralizados
+    const QString rarityName = index.data(CardListModel::RarityRole).toString();
+    const bool loaded = index.data(CardListModel::DetailsLoadedRole).toBool();
+    const RaritySymbol symbol = loaded ? raritySymbol(rarityName) : RaritySymbol{};
+    const qreal symbolSize = 14.0;
+
+    const QString tag = index.data(CardListModel::VariantTagRole).toString();
+    QFont tagFont = option.font;
+    tagFont.setBold(true);
+    const QFontMetrics tagMetrics(tagFont);
+    const int tagWidth = tag.isEmpty() ? 0 : qMax(tagMetrics.horizontalAdvance(tag) + 12, tagMetrics.height() + 6);
+    const int tagHeight = tagMetrics.height() + 2;
+    const int gap = tag.isEmpty() ? 0 : 6;
+
+    // Sem ícone conhecido: texto (carregando, sem raridade ou nome da fonte)
+    QString rarityText;
+    if (!symbol.isValid()) {
+        if (!loaded)
+            rarityText = tr("...");
+        else if (rarityName.isEmpty() || rarityName == u"None")
+            rarityText = tr("Sem raridade");
+        else
+            rarityText = rarityName;
+        rarityText = option.fontMetrics.elidedText(rarityText, Qt::ElideRight, footer.width() - tagWidth - gap);
+    }
+    const int rarityWidth = symbol.isValid() ? qCeil(raritySymbolWidth(symbol, symbolSize))
+                                             : option.fontMetrics.horizontalAdvance(rarityText);
+
+    int x = footer.left() + (footer.width() - rarityWidth - gap - tagWidth) / 2;
+    if (symbol.isValid()) {
+        paintRaritySymbol(painter, QPointF(x, footer.center().y() - symbolSize / 2.0 + 0.5), symbolSize, symbol);
+    } else {
+        painter->setFont(option.font);
+        painter->setPen(palette.text().color());
+        painter->drawText(QRect(x, footer.top(), rarityWidth, footer.height()), Qt::AlignCenter, rarityText);
+    }
+    x += rarityWidth + gap;
+
+    if (!tag.isEmpty()) {
+        const QRect tagRect(x, footer.top() + (footer.height() - tagHeight) / 2, tagWidth, tagHeight);
+        QColor fill;
+        switch (index.data(CardListModel::VariantRole).toInt()) {
+        case domain::VariantHolo:
+            fill = QColor(0xB8, 0x86, 0x0B); // dourado
+            break;
+        case domain::VariantReverse:
+            fill = QColor(0x6A, 0x4C, 0xB8); // violeta
+            break;
+        default:
+            fill = QColor(0x4A, 0x55, 0x60); // cinza
+            break;
+        }
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(fill);
+        painter->drawRoundedRect(tagRect, 4, 4);
+        painter->setFont(tagFont);
+        painter->setPen(Qt::white);
+        painter->drawText(tagRect, Qt::AlignCenter, tag);
+    }
 
     painter->restore();
 }

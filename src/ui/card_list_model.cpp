@@ -37,6 +37,9 @@ QVariant CardListModel::data(const QModelIndex &index, int role) const
         case domain::VariantUnknown:
             break;
         }
+        // O rodapé mostra só o ícone: o nome da raridade fica no tooltip
+        if (!entry.card.rarity.isEmpty() && entry.card.rarity != u"None")
+            tip += tr("\nRaridade: %1").arg(entry.card.rarity);
         if (!entry.card.illustrator.isEmpty())
             tip += tr("\nIlustração: %1").arg(entry.card.illustrator);
         return tip;

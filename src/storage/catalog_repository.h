@@ -73,7 +73,7 @@ public:
     QList<domain::CardSet> loadSets() const;
 
     // Uma coleção por id, com os dados do idioma preferido; só as que têm
-    // cartas. Ordenadas por série e data de lançamento.
+    // cartas. Da mais recente para a mais antiga, sem agrupar por série.
     QList<domain::CardSet> loadDisplaySets() const;
 
     // Uma carta por id, na versão do idioma preferido. Imagem ausente é

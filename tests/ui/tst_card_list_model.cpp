@@ -1,4 +1,5 @@
 #include "ui/card_list_model.h"
+#include "ui/rarity_symbol.h"
 
 #include <QSignalSpy>
 #include <QTest>
@@ -164,6 +165,36 @@ private slots:
         QVERIFY(model.index(0).data(CardListModel::RarityRole).toString().isEmpty());
         // X1-002 já sabia as suas: continua só com B
         QCOMPARE(model.index(2).data(CardListModel::VariantTagRole).toString(), QStringLiteral("B"));
+    }
+
+    void raritySymbols()
+    {
+        using vx::ui::RaritySymbol;
+        using vx::ui::raritySymbol;
+        using S = RaritySymbol::Shape;
+        using T = RaritySymbol::Tone;
+        QCOMPARE(raritySymbol(QStringLiteral("Comum")), (RaritySymbol{S::Circle, 1, T::Black}));
+        QCOMPARE(raritySymbol(QStringLiteral("Uncommon")), (RaritySymbol{S::Diamond, 1, T::Black}));
+        QCOMPARE(raritySymbol(QStringLiteral("Rara Holo V")), (RaritySymbol{S::Star, 1, T::Black}));
+        QCOMPARE(raritySymbol(QStringLiteral("Ilustração Rara Especial")), (RaritySymbol{S::Star, 2, T::Gold}));
+        QCOMPARE(raritySymbol(QStringLiteral("Hiper rara")), (RaritySymbol{S::Star, 3, T::Gold}));
+        // TCG Pocket: nome do TCGdex e código da base comunitária
+        QCOMPARE(raritySymbol(QStringLiteral("Three Diamond")), (RaritySymbol{S::Diamond, 3, T::Silver}));
+        QCOMPARE(raritySymbol(QStringLiteral("RR")), (RaritySymbol{S::Diamond, 4, T::Silver}));
+        QCOMPARE(raritySymbol(QStringLiteral("Crown")), (RaritySymbol{S::Crown, 1, T::Gold}));
+        // Sem símbolo: fica o texto
+        QVERIFY(!raritySymbol(QStringLiteral("Promo")).isValid());
+        QVERIFY(!raritySymbol(QStringLiteral("None")).isValid());
+        QVERIFY(!raritySymbol(QString()).isValid());
+    }
+
+    void tooltipShowsRarity()
+    {
+        vx::domain::CatalogEntry a = makeEntry(QStringLiteral("pt"), QStringLiteral("X1-001"));
+        a.card.rarity = QStringLiteral("Rara Dupla");
+        CardListModel model;
+        model.setEntries({a});
+        QVERIFY(model.index(0).data(Qt::ToolTipRole).toString().contains(QStringLiteral("Raridade: Rara Dupla")));
     }
 };
 
