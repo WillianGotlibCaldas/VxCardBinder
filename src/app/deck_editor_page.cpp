@@ -14,16 +14,22 @@
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
+#include <QMessageBox>
 #include <QPainter>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QSettings>
+#include <QShortcut>
+#include <QSlider>
 #include <QSplitter>
 #include <QStackedLayout>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 
 #include <algorithm>
 #include <tuple>
@@ -42,6 +48,11 @@ const QColor kAceSpecColor(0xC2, 0x4B, 0xD8);
 const QColor kEnergyColor(0xF2, 0xB1, 0x1E);
 const QColor kUnknownColor(0x8A, 0x8A, 0x8A);
 
+// Tamanho das cartas escolhido por último (vale para todos os decks)
+const QString kCardScaleKey = QStringLiteral("decks/cardScale");
+constexpr int kScaleWheelStep = 5; // % por "dente" da roda com Ctrl
+constexpr int kGridSpacing = 12;
+
 QPixmap dot(const QColor &color)
 {
     QPixmap pixmap(12, 12);
@@ -55,7 +66,7 @@ QPixmap dot(const QColor &color)
 }
 
 // Grade de cartas com o mesmo desenho da Coleção
-QListView *makeCardGrid(vx::ui::ImageCache *images, bool readOnly, QWidget *parent)
+QListView *makeCardGrid(vx::ui::CardDelegate *delegate, QWidget *parent)
 {
     auto *view = new QListView(parent);
     view->setViewMode(QListView::IconMode);
@@ -65,12 +76,10 @@ QListView *makeCardGrid(vx::ui::ImageCache *images, bool readOnly, QWidget *pare
     view->setResizeMode(QListView::Adjust);
     view->setLayoutMode(QListView::Batched);
     view->setUniformItemSizes(true);
-    view->setGridSize(vx::ui::CardDelegate::cellSize() + QSize(12, 12));
     view->setSelectionMode(QAbstractItemView::SingleSelection);
     view->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     view->setMouseTracking(true);
-    auto *delegate = new vx::ui::CardDelegate(images, view);
-    delegate->setReadOnly(readOnly);
+    delegate->setParent(view);
     view->setItemDelegate(delegate);
     return view;
 }
@@ -95,14 +104,15 @@ DeckEditorPage::DeckEditorPage(vx::storage::DeckRepository *decks, vx::ui::CardL
     , m_contents(new vx::ui::DeckContents(this))
     , m_deckProxy(new DeckCardProxy(DeckCardProxy::Mode::Deck, m_contents, this))
     , m_collectionProxy(new DeckCardProxy(DeckCardProxy::Mode::Collection, m_contents, this))
-    , m_saveTimer(new QTimer(this))
+    , m_deckDelegate(new vx::ui::CardDelegate(images))
+    , m_collectionDelegate(new vx::ui::CardDelegate(images))
     , m_noticeTimer(new QTimer(this))
 {
     m_deckProxy->setSourceModel(cards);
     m_collectionProxy->setSourceModel(cards);
 
     // Em cima: cartas do deck (o contador muda a quantidade no deck)
-    m_deckView = makeCardGrid(images, false, this);
+    m_deckView = makeCardGrid(m_deckDelegate, this);
     m_deckView->setObjectName(QStringLiteral("deckView"));
     m_deckView->setModel(m_deckProxy);
     m_deckView->setToolTip(tr("Use [-] e [+] para tirar ou pôr cópias no deck"));
@@ -126,11 +136,16 @@ DeckEditorPage::DeckEditorPage(vx::storage::DeckRepository *decks, vx::ui::CardL
     topLayout->addWidget(createStatsPanel(), 0);
 
     // Embaixo: cartas da coleção (clique põe uma cópia no deck)
-    m_collectionView = makeCardGrid(images, true, this);
+    m_collectionDelegate->setReadOnly(true);
+    m_collectionView = makeCardGrid(m_collectionDelegate, this);
     m_collectionView->setObjectName(QStringLiteral("collectionView"));
     m_collectionView->setModel(m_collectionProxy);
     m_collectionView->setCursor(Qt::PointingHandCursor);
     connect(m_collectionView, &QListView::clicked, this, &DeckEditorPage::addFromCollection);
+
+    // Ctrl + roda do mouse sobre qualquer grade muda o tamanho das cartas
+    m_deckView->viewport()->installEventFilter(this);
+    m_collectionView->viewport()->installEventFilter(this);
 
     auto *bottom = new QWidget(this);
     auto *bottomLayout = new QVBoxLayout(bottom);
@@ -152,10 +167,6 @@ DeckEditorPage::DeckEditorPage(vx::storage::DeckRepository *decks, vx::ui::CardL
     layout->addWidget(createHeader());
     layout->addWidget(splitter, 1);
 
-    // Mudanças salvas logo depois, em lote
-    m_saveTimer->setSingleShot(true);
-    m_saveTimer->setInterval(400);
-    connect(m_saveTimer, &QTimer::timeout, this, &DeckEditorPage::saveNow);
     m_noticeTimer->setSingleShot(true);
     m_noticeTimer->setInterval(5000);
     connect(m_noticeTimer, &QTimer::timeout, this, [this] { m_notice->clear(); });
@@ -170,6 +181,10 @@ DeckEditorPage::DeckEditorPage(vx::storage::DeckRepository *decks, vx::ui::CardL
     connect(m_collectionProxy, &QAbstractItemModel::layoutChanged, this, updateCollectionCount);
     updateCollectionCount();
     updateStats();
+
+    const int savedScale = QSettings().value(kCardScaleKey, kDefaultCardScale).toInt();
+    setCardScale(savedScale);
+    setDirty(false);
 }
 
 QWidget *DeckEditorPage::createHeader()
@@ -182,11 +197,12 @@ QWidget *DeckEditorPage::createHeader()
     auto *back = new QPushButton(tr("← Meus Decks"), header);
     back->setCursor(Qt::PointingHandCursor);
     connect(back, &QPushButton::clicked, this, [this] {
-        saveNow();
-        emit backRequested();
+        if (confirmLeave())
+            emit backRequested();
     });
 
     m_nameEdit = new QLineEdit(header);
+    m_nameEdit->setObjectName(QStringLiteral("deckName"));
     m_nameEdit->setPlaceholderText(tr("Nome do deck"));
     m_nameEdit->setMaxLength(80);
     QFont nameFont = m_nameEdit->font();
@@ -195,11 +211,65 @@ QWidget *DeckEditorPage::createHeader()
     m_nameEdit->setFont(nameFont);
     m_nameEdit->setFrame(false);
     m_nameEdit->setToolTip(tr("Clique para renomear o deck"));
-    connect(m_nameEdit, &QLineEdit::editingFinished, this, &DeckEditorPage::commitName);
+    connect(m_nameEdit, &QLineEdit::textEdited, this, [this] { setDirty(true); });
+
+    // Tamanho das cartas: barra deslizante entre "A" pequeno e "A" grande
+    auto *sizeLabel = new QLabel(tr("Tamanho das cartas"), header);
+    sizeLabel->setForegroundRole(QPalette::PlaceholderText);
+    auto *smaller = new QLabel(QStringLiteral("A"), header);
+    auto *larger = new QLabel(QStringLiteral("A"), header);
+    QFont small = smaller->font();
+    small.setPointSize(std::max(small.pointSize() - 2, 6));
+    smaller->setFont(small);
+    QFont big = larger->font();
+    big.setPointSize(big.pointSize() + 6);
+    big.setBold(true);
+    larger->setFont(big);
+    m_scaleSlider = new QSlider(Qt::Horizontal, header);
+    m_scaleSlider->setObjectName(QStringLiteral("cardScale"));
+    m_scaleSlider->setRange(kMinCardScale, kMaxCardScale);
+    m_scaleSlider->setSingleStep(kScaleWheelStep);
+    m_scaleSlider->setPageStep(10);
+    m_scaleSlider->setFixedWidth(160);
+    m_scaleSlider->setToolTip(tr("Tamanho das cartas (Ctrl + roda do mouse sobre as cartas)"));
+    m_scaleValue = new QLabel(header);
+    m_scaleValue->setMinimumWidth(QFontMetrics(m_scaleValue->font()).horizontalAdvance(QStringLiteral("130%")));
+    m_scaleValue->setForegroundRole(QPalette::PlaceholderText);
+    connect(m_scaleSlider, &QSlider::valueChanged, this, &DeckEditorPage::setCardScale);
+
+    m_unsavedLabel = new QLabel(tr("● Não salvo"), header);
+    m_unsavedLabel->setObjectName(QStringLiteral("unsaved"));
+    QPalette unsavedPalette = m_unsavedLabel->palette();
+    unsavedPalette.setColor(QPalette::WindowText, QColor(0xD9, 0x7A, 0x00));
+    m_unsavedLabel->setPalette(unsavedPalette);
+    m_unsavedLabel->setToolTip(tr("Há alterações que ainda não foram salvas"));
+
+    m_saveButton = new QPushButton(tr("Salvar"), header);
+    m_saveButton->setObjectName(QStringLiteral("saveDeck"));
+    m_saveButton->setCursor(Qt::PointingHandCursor);
+    m_saveButton->setDefault(true);
+    m_saveButton->setToolTip(tr("Salvar o deck (Ctrl+S)"));
+    m_saveButton->setMinimumWidth(110);
+    connect(m_saveButton, &QPushButton::clicked, this, &DeckEditorPage::save);
+    auto *saveShortcut = new QShortcut(QKeySequence::Save, this);
+    saveShortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(saveShortcut, &QShortcut::activated, this, [this] {
+        if (m_dirty)
+            save();
+    });
 
     layout->addWidget(back);
     layout->addSpacing(8);
     layout->addWidget(m_nameEdit, 1);
+    layout->addSpacing(16);
+    layout->addWidget(sizeLabel);
+    layout->addWidget(smaller);
+    layout->addWidget(m_scaleSlider);
+    layout->addWidget(larger);
+    layout->addWidget(m_scaleValue);
+    layout->addSpacing(16);
+    layout->addWidget(m_unsavedLabel);
+    layout->addWidget(m_saveButton);
     return header;
 }
 
@@ -319,11 +389,51 @@ QWidget *DeckEditorPage::createCollectionBar()
     return bar;
 }
 
+void DeckEditorPage::setCardScale(int percent)
+{
+    percent = std::clamp(percent, kMinCardScale, kMaxCardScale);
+    if (m_scaleSlider->value() != percent) {
+        m_scaleSlider->setValue(percent); // volta aqui pelo valueChanged
+        return;
+    }
+    m_scaleValue->setText(QStringLiteral("%1%").arg(percent));
+
+    const qreal scale = percent / 100.0;
+    const int spacing = qRound(kGridSpacing * scale);
+    for (auto [view, delegate] : {std::pair{m_deckView, m_deckDelegate},
+                                  std::pair{m_collectionView, m_collectionDelegate}}) {
+        delegate->setScale(scale);
+        view->setGridSize(delegate->scaledCellSize() + QSize(spacing, spacing));
+        // Tamanho uniforme fica guardado na grade: refaz o layout com o novo
+        view->doItemsLayout();
+        view->viewport()->update();
+    }
+    QSettings().setValue(kCardScaleKey, percent);
+}
+
+int DeckEditorPage::cardScale() const
+{
+    return m_scaleSlider->value();
+}
+
+bool DeckEditorPage::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event->type() == QEvent::Wheel
+        && (watched == m_deckView->viewport() || watched == m_collectionView->viewport())) {
+        auto *wheel = static_cast<QWheelEvent *>(event);
+        if (wheel->modifiers() & Qt::ControlModifier) {
+            const int notches = wheel->angleDelta().y() / 120;
+            if (notches != 0)
+                setCardScale(cardScale() + notches * kScaleWheelStep);
+            return true; // com Ctrl a roda não rola a grade
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
 void DeckEditorPage::openDeck(qint64 deckId, bool created)
 {
-    saveNow();
     m_deckId = deckId;
-    m_dirty = false;
     m_notice->clear();
 
     // Tipos lidos a cada abertura: a sincronização pode ter trazido categorias novas
@@ -348,6 +458,7 @@ void DeckEditorPage::openDeck(qint64 deckId, bool created)
         names.insert(it.key(), card.data(Qt::DisplayRole).toString());
     }
     m_contents->reset(cards, order, names);
+    setDirty(false);
 
     if (created) {
         m_nameEdit->setFocus();
@@ -367,9 +478,9 @@ void DeckEditorPage::step(const QModelIndex &index, int delta)
 {
     const QModelIndex source = m_deckProxy->mapToSource(index);
     if (delta < 0) {
-        m_contents->remove(source.data(CardListModel::CardIdRole).toString(),
-                           source.data(CardListModel::VariantRole).toInt());
-        scheduleSave();
+        if (m_contents->remove(source.data(CardListModel::CardIdRole).toString(),
+                               source.data(CardListModel::VariantRole).toInt()))
+            setDirty(true);
         return;
     }
     addCard(source);
@@ -387,7 +498,7 @@ void DeckEditorPage::addCard(const QModelIndex &catalogIndex)
         return;
     }
     m_notice->clear();
-    scheduleSave();
+    setDirty(true);
 }
 
 void DeckEditorPage::updateStats()
@@ -412,39 +523,78 @@ void DeckEditorPage::updateStats()
         stack->setCurrentWidget(stats.total > 0 ? static_cast<QWidget *>(m_deckView) : m_emptyDeckHint);
 }
 
-void DeckEditorPage::scheduleSave()
+void DeckEditorPage::setDirty(bool dirty)
 {
-    m_dirty = true;
-    m_saveTimer->start();
+    m_dirty = dirty;
+    m_saveButton->setEnabled(dirty);
+    m_unsavedLabel->setVisible(dirty);
 }
 
-void DeckEditorPage::saveNow()
+bool DeckEditorPage::save()
 {
-    commitName();
-    m_saveTimer->stop();
-    // Só grava o que mudou (gravar atualiza a data e a ordem da lista de decks)
-    if (m_deckId == 0 || !m_dirty)
-        return;
+    if (m_deckId == 0)
+        return true;
+
+    // Nome vazio volta ao último salvo
+    QString name = m_nameEdit->text().trimmed();
+    if (name.isEmpty()) {
+        name = m_savedName;
+        m_nameEdit->setText(name);
+    }
+    if (name != m_savedName) {
+        if (!m_decks->renameDeck(m_deckId, name)) {
+            emit statusMessage(tr("Não foi possível renomear o deck: %1").arg(m_decks->lastError()));
+            return false;
+        }
+        m_savedName = name;
+    }
     if (!m_decks->saveCards(m_deckId, m_contents->cards(), m_contents->order())) {
         emit statusMessage(tr("Não foi possível salvar o deck: %1").arg(m_decks->lastError()));
-        return;
+        return false;
     }
-    m_dirty = false;
+    setDirty(false);
+    emit statusMessage(tr("Deck \"%1\" salvo.").arg(name));
+    return true;
 }
 
-void DeckEditorPage::commitName()
+DeckEditorPage::LeaveChoice DeckEditorPage::askToSave()
 {
-    const QString name = m_nameEdit->text().trimmed();
-    if (m_deckId == 0 || name.isEmpty() || name == m_savedName) {
-        if (name.isEmpty())
-            m_nameEdit->setText(m_savedName);
-        return;
+    if (m_leavePrompt)
+        return m_leavePrompt();
+
+    QMessageBox box(QMessageBox::Question, tr("Deck não salvo"),
+                    tr("O deck \"%1\" tem alterações que não foram salvas.\nDeseja salvar antes de sair?")
+                        .arg(m_nameEdit->text().trimmed().isEmpty() ? m_savedName : m_nameEdit->text().trimmed()),
+                    QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, this);
+    box.button(QMessageBox::Save)->setText(tr("Salvar"));
+    box.button(QMessageBox::Discard)->setText(tr("Sair sem salvar"));
+    box.button(QMessageBox::Cancel)->setText(tr("Cancelar"));
+    box.setDefaultButton(QMessageBox::Save);
+    switch (box.exec()) {
+    case QMessageBox::Save:
+        return LeaveChoice::Save;
+    case QMessageBox::Discard:
+        return LeaveChoice::Discard;
+    default:
+        return LeaveChoice::Cancel;
     }
-    if (!m_decks->renameDeck(m_deckId, name)) {
-        emit statusMessage(tr("Não foi possível renomear o deck: %1").arg(m_decks->lastError()));
-        return;
+}
+
+bool DeckEditorPage::confirmLeave()
+{
+    if (!m_dirty)
+        return true;
+    switch (askToSave()) {
+    case LeaveChoice::Save:
+        return save();
+    case LeaveChoice::Discard:
+        // Ao abrir de novo, o deck vem do banco como estava salvo
+        setDirty(false);
+        return true;
+    case LeaveChoice::Cancel:
+        break;
     }
-    m_savedName = name;
+    return false;
 }
 
 void DeckEditorPage::showNotice(const QString &text)

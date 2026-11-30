@@ -75,6 +75,10 @@ public slots:
     void openDeck(qint64 deckId, bool created);
     void showSources();
 
+protected:
+    // Fechar a janela com um deck não salvo também pergunta
+    void closeEvent(QCloseEvent *event) override;
+
 signals:
     // Ids das cartas da coleção aberta, para buscar o detalhe (e com ele as
     // variantes B/F/RF) delas primeiro (regra R3).
@@ -90,8 +94,9 @@ private:
     void applySetFilter(const QString &setId);
     void updateCount();
     void updateNavigation();
-    // Saindo do editor de deck: salva o que estiver pendente
-    void leaveDeckEditor();
+    // Saindo do editor de deck com alterações: pergunta se quer salvar.
+    // false = o usuário cancelou e continua no editor.
+    bool leaveDeckEditor();
     // Barra acima das cartas: botão à esquerda, título, visualização à direita
     QWidget *createCollectionBar();
     // Troca entre "Minha coleção" (false) e a biblioteca (true)

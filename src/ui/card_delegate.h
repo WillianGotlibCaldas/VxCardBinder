@@ -25,7 +25,13 @@ public:
     bool editorEvent(QEvent *event, QAbstractItemModel *model, const QStyleOptionViewItem &option,
                      const QModelIndex &index) override;
 
+    // Tamanho da célula em escala 1
     static QSize cellSize();
+
+    // Zoom da carta inteira (texto, imagem e contador): 1 = tamanho normal
+    void setScale(qreal scale) { m_scale = scale > 0 ? scale : 1.0; }
+    qreal scale() const { return m_scale; }
+    QSize scaledCellSize() const;
 
     // Somente leitura: mostra a quantidade sem os botões [-] [+] e ignora
     // cliques no contador ("Minha coleção")
@@ -33,8 +39,12 @@ public:
     bool isReadOnly() const { return m_readOnly; }
 
 private:
+    // Desenha a célula no tamanho normal (cellSize) em `option.rect`
+    void paintCell(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const;
+
     ImageCache *m_images;
     bool m_readOnly = false;
+    qreal m_scale = 1.0;
 };
 
 } // namespace vx::ui

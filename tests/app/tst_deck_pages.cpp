@@ -11,11 +11,13 @@
 #include "storage/database.h"
 #include "storage/deck_repository.h"
 #include "storage/image_repository.h"
+#include "ui/card_delegate.h"
 #include "ui/card_list_model.h"
 #include "ui/deck_tile_delegate.h"
 #include "ui/image_cache.h"
 
 #include <QLabel>
+#include <QLineEdit>
 #include <QListView>
 #include <QListWidget>
 #include <QNetworkAccessManager>
@@ -59,6 +61,9 @@ class TestDeckPages : public QObject
 private slots:
     void initTestCase()
     {
+        // Preferências do teste (tamanho das cartas) longe das do aplicativo
+        QCoreApplication::setOrganizationName(QStringLiteral("VxCardBinderTests"));
+        QCoreApplication::setApplicationName(QStringLiteral("tst_deck_pages"));
         QString error;
         QVERIFY2(m_db.open(QStringLiteral(":memory:"), &error), qPrintable(error));
         QVERIFY(m_library.isValid());
@@ -200,7 +205,23 @@ private slots:
         QCOMPARE(stat(page, QStringLiteral("Pokémon")), QStringLiteral("3"));
         shot(&page, QStringLiteral("2-editor"));
 
-        page.saveNow();
+        // Nada foi salvo sozinho
+        QVERIFY(page.hasUnsavedChanges());
+        QVERIFY(m_decks->loadCards(m_deckId).isEmpty());
+
+        // Sair e cancelar: continua com as alterações
+        page.setLeavePrompt([] { return DeckEditorPage::LeaveChoice::Cancel; });
+        QVERIFY(!page.confirmLeave());
+        QVERIFY(page.hasUnsavedChanges());
+
+        // Sair e salvar: grava nome e cartas
+        auto *nameEdit = page.findChild<QLineEdit *>(QStringLiteral("deckName"));
+        QVERIFY(nameEdit);
+        nameEdit->setText(QStringLiteral("Pikachu Raio"));
+        page.setLeavePrompt([] { return DeckEditorPage::LeaveChoice::Save; });
+        QVERIFY(page.confirmLeave());
+        QVERIFY(!page.hasUnsavedChanges());
+        QCOMPARE(m_decks->listDecks().first().name, QStringLiteral("Pikachu Raio"));
         QStringList order;
         const domain::DeckQuantities saved = m_decks->loadCards(m_deckId, &order);
         int total = 0;
@@ -208,6 +229,57 @@ private slots:
             total += quantity;
         QCOMPARE(total, 17);
         QCOMPARE(order.first(), domain::ownedKey(QStringLiteral("sv1-1"), domain::VariantNormal));
+
+        // Sair sem salvar: descarta; ao abrir de novo, vem o que estava salvo
+        click(QStringLiteral("Pikachu"), 1); // 3 no deck, 5 na coleção
+        QVERIFY(page.hasUnsavedChanges());
+        page.setLeavePrompt([] { return DeckEditorPage::LeaveChoice::Discard; });
+        QVERIFY(page.confirmLeave());
+        page.openDeck(m_deckId, false);
+        QCOMPARE(stat(page, QStringLiteral("total")), QStringLiteral("17/60"));
+        QVERIFY(!page.hasUnsavedChanges());
+        QVERIFY(page.confirmLeave()); // sem alterações, nem pergunta
+    }
+
+    void cardScaleResizesBothGrids()
+    {
+        DeckEditorPage page(m_decks.get(), &m_model, m_images.get());
+        page.resize(1280, 860);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        page.openDeck(m_deckId, false);
+
+        auto *deck = page.findChild<QListView *>(QStringLiteral("deckView"));
+        auto *collection = page.findChild<QListView *>(QStringLiteral("collectionView"));
+        page.setCardScale(100);
+        QCoreApplication::processEvents();
+        const QSize full = collection->visualRect(collection->model()->index(0, 0)).size();
+        QCOMPARE(full, ui::CardDelegate::cellSize());
+
+        page.setCardScale(50);
+        QCoreApplication::processEvents();
+        const QSize half = collection->visualRect(collection->model()->index(0, 0)).size();
+        QVERIFY2(qAbs(half.width() - full.width() / 2) <= 1, qPrintable(QString::number(half.width())));
+        QCOMPARE(deck->visualRect(deck->model()->index(0, 0)).size(), half);
+        shot(&page, QStringLiteral("4-editor-50"));
+
+        // Fora dos limites: fica no limite
+        page.setCardScale(500);
+        QCOMPARE(page.cardScale(), DeckEditorPage::kMaxCardScale);
+
+        // [+] continua funcionando com a carta menor (clique é convertido)
+        page.setCardScale(50);
+        QCoreApplication::processEvents();
+        const QModelIndex first = deck->model()->index(0, 0);
+        const int before = first.data(ui::CardListModel::QuantityRole).toInt();
+        const QRect cell = deck->visualRect(first);
+        const QSize base = ui::CardDelegate::cellSize();
+        // [+] fica no canto inferior direito da carta, a 8 px da borda (escala 1)
+        const QPoint plus(cell.left() + qRound((base.width() - 8 - 15) * 0.5),
+                          cell.top() + qRound((base.height() - 8 - 15) * 0.5));
+        QTest::mouseClick(deck->viewport(), Qt::LeftButton, {}, plus);
+        QCOMPARE(deck->model()->index(0, 0).data(ui::CardListModel::QuantityRole).toInt(), before + 1);
+        page.setLeavePrompt([] { return DeckEditorPage::LeaveChoice::Discard; });
     }
 
     void listShowsSavedDeck()
@@ -219,7 +291,7 @@ private slots:
         page.reload();
         auto *list = page.findChild<QListWidget *>();
         QCOMPARE(list->count(), 2);
-        QCOMPARE(list->item(1)->text(), QStringLiteral("Novo deck"));
+        QCOMPARE(list->item(1)->text(), QStringLiteral("Pikachu Raio"));
         QCOMPARE(list->item(1)->data(ui::DeckTileDelegate::CardCountRole).toInt(), 17);
         shot(&page, QStringLiteral("3-lista"));
     }

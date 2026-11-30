@@ -47,12 +47,34 @@ QSize CardDelegate::cellSize()
             kPadding + kHeaderHeight + kGap + kImageHeight + kGap + kFooterHeight + kPadding};
 }
 
+QSize CardDelegate::scaledCellSize() const
+{
+    const QSize base = cellSize();
+    return {qRound(base.width() * m_scale), qRound(base.height() * m_scale)};
+}
+
 QSize CardDelegate::sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const
 {
-    return cellSize();
+    return scaledCellSize();
 }
 
 void CardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const
+{
+    if (qFuzzyCompare(m_scale, 1.0)) {
+        paintCell(painter, option, index);
+        return;
+    }
+    // Com zoom: desenha no tamanho normal e o pintor encolhe ou amplia tudo
+    painter->save();
+    painter->translate(option.rect.topLeft());
+    painter->scale(m_scale, m_scale);
+    QStyleOptionViewItem base(option);
+    base.rect = QRect(QPoint(0, 0), cellSize());
+    paintCell(painter, base, index);
+    painter->restore();
+}
+
+void CardDelegate::paintCell(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const
 {
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing);
@@ -196,7 +218,9 @@ bool CardDelegate::editorEvent(QEvent *event, QAbstractItemModel *model, const Q
     if (mouse->button() != Qt::LeftButton)
         return QStyledItemDelegate::editorEvent(event, model, option, index);
 
-    const int delta = counterDelta(counterRects(option.rect), mouse->position().toPoint());
+    // Clique volta para a escala normal antes de comparar com os botões
+    const QPointF local = (mouse->position() - QPointF(option.rect.topLeft())) / m_scale;
+    const int delta = counterDelta(counterRects(QRect(QPoint(0, 0), cellSize())), local.toPoint());
     if (delta == 0)
         return QStyledItemDelegate::editorEvent(event, model, option, index);
 
