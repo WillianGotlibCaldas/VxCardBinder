@@ -60,6 +60,20 @@ public:
         QString sourceCardId;
     };
     bool saveExtraCardImages(const QString &source, const QList<ExtraCardImage> &images);
+
+    // Resumo do que cada fonte trouxe, para a tela "Fontes de dados".
+    // Datas no formato do banco ("aaaa-mm-dd hh:mm:ss", UTC).
+    struct SourceStatistics
+    {
+        QHash<QString, int> cardsByLanguage;
+        QHash<QString, int> setsByLanguage;
+        QHash<QString, QString> lastFetchByLanguage;   // cartas e coleções
+        QHash<QString, int> extraImagesBySource;       // extra_card_images
+        QHash<QString, QString> lastDocumentBySource;  // source_documents
+    };
+    SourceStatistics sourceStatistics() const;
+    // Cartas sem imagem em nenhum idioma nem em outra fonte
+    int countCardsWithoutAnyImage() const;
     // Cartas da coleção sem imagem em nenhum idioma nem em outra fonte. Só id,
     // localId e nome vêm preenchidos, do `nameLanguage` quando houver.
     QList<domain::Card> cardsWithoutImage(const QString &setId, const QString &nameLanguage) const;

@@ -61,6 +61,8 @@ void CardDetailCollector::startBackground()
 {
     m_backgroundEnabled = true;
     m_backgroundDone = false;
+    // Nova rodada (abertura ou "Atualizar"): as que falharam tentam de novo
+    m_failures.clear();
     pump();
 }
 

@@ -270,6 +270,7 @@ private slots:
         missing = repo.cardsWithoutImage(QStringLiteral("X1"), QStringLiteral("en"));
         QCOMPARE(missing.size(), 1);
         QCOMPARE(missing.at(0).id, QStringLiteral("X1-003"));
+        QCOMPARE(repo.countCardsWithoutAnyImage(), 1);
 
         const QList<domain::CatalogEntry> entries = repo.loadCatalog();
         QVERIFY2(entries.size() == 3, qPrintable(repo.lastError()));
@@ -284,6 +285,51 @@ private slots:
             repo.sourceDocumentFetchedAt(QStringLiteral("s"), QStringLiteral("en"), QStringLiteral("e"), {});
         QVERIFY(fetched.isValid());
         QVERIFY(qAbs(fetched.secsTo(QDateTime::currentDateTimeUtc())) < 120);
+    }
+
+    void sourceStatistics()
+    {
+        storage::CatalogRepository repo(m_db.connection());
+        repo.setLanguagePriority({QStringLiteral("pt"), QStringLiteral("en")});
+        const domain::CardSet pt = makeSet(QStringLiteral("pt"), QStringLiteral("X1"), 2);
+        const domain::CardSet en = makeSet(QStringLiteral("en"), QStringLiteral("X1"), 3);
+        QVERIFY(repo.upsertSets({pt, en}));
+        QVERIFY(repo.saveSetCards(pt, makeCards(pt, 2)));
+        QVERIFY(repo.saveSetCards(en, makeCards(en, 3)));
+        QVERIFY(repo.saveExtraCardImages(QStringLiteral("pokemontcg"),
+                                         {{QStringLiteral("X1-003"), QStringLiteral("https://images.pokemontcg.io/x1/3"), {}}}));
+        QVERIFY(repo.saveSourceDocument(QStringLiteral("pokemontcg"), QStringLiteral("en"), QStringLiteral("cards"),
+                                        QStringLiteral("x1"), "[]"));
+
+        const auto stats = repo.sourceStatistics();
+        QCOMPARE(stats.cardsByLanguage.value(QStringLiteral("pt")), 2);
+        QCOMPARE(stats.cardsByLanguage.value(QStringLiteral("en")), 3);
+        QCOMPARE(stats.setsByLanguage.value(QStringLiteral("en")), 1);
+        QVERIFY(!stats.lastFetchByLanguage.value(QStringLiteral("pt")).isEmpty());
+        QCOMPARE(stats.extraImagesBySource.value(QStringLiteral("pokemontcg")), 1);
+        QVERIFY(!stats.lastDocumentBySource.value(QStringLiteral("pokemontcg")).isEmpty());
+
+        // Imagens de carta na biblioteca, por pasta da fonte e idioma
+        storage::ImageRepository images(m_db.connection());
+        auto record = [](const QString &url, const QString &file, const QString &language, const QString &status) {
+            storage::ImageRecord r;
+            r.sourceUrl = url;
+            r.quality = QStringLiteral("low");
+            r.ownerType = QStringLiteral("card");
+            r.language = language;
+            r.filePath = file;
+            r.status = status;
+            return r;
+        };
+        QVERIFY(images.upsert(record(QStringLiteral("a"), QStringLiteral("tcgdex/pt/x/1/low.webp"), QStringLiteral("pt"),
+                                     QStringLiteral("ok"))));
+        QVERIFY(images.upsert(record(QStringLiteral("b"), QStringLiteral("tcgdex/pt/x/2/low.webp"), QStringLiteral("pt"),
+                                     QStringLiteral("unavailable"))));
+        QVERIFY(images.upsert(record(QStringLiteral("c"), QStringLiteral("pokemontcg/x1/3/low.png"), QStringLiteral("en"),
+                                     QStringLiteral("ok"))));
+        const QHash<QString, int> counts = images.countCardImagesBySource();
+        QCOMPARE(counts.value(QStringLiteral("tcgdex/pt")), 1);
+        QCOMPARE(counts.value(QStringLiteral("pokemontcg/en")), 1);
     }
 
     void languageOutsidePriorityIsHidden()

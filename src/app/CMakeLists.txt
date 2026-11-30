@@ -6,6 +6,8 @@ qt_add_executable(VxCardBinder WIN32
     main_window.cpp
     main_menu.h
     main_menu.cpp
+    sources_page.h
+    sources_page.cpp
 )
 
 target_compile_definitions(VxCardBinder PRIVATE
