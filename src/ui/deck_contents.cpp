@@ -80,8 +80,16 @@ domain::DeckStats DeckContents::stats() const
 {
     domain::DeckStats stats;
     for (auto it = m_cards.cbegin(); it != m_cards.cend(); ++it)
-        stats.add(m_types.value(cardIdOf(it.key())), it.value());
+        stats.add(m_types.value(cardIdOf(it.key())), it.value(), m_format);
     return stats;
+}
+
+void DeckContents::setFormat(domain::DeckFormat format)
+{
+    if (format == m_format)
+        return;
+    m_format = format;
+    emit changed();
 }
 
 domain::DeckAddCheck DeckContents::checkAdd(const QString &cardId, const QString &name, int available) const
@@ -133,6 +141,9 @@ QString deckAddCheckMessage(domain::DeckAddCheck check, const QString &cardName)
     case domain::DeckAddCheck::AceSpecLimit:
         return QCoreApplication::translate("DeckContents", "Só pode haver %1 carta ACE SPEC no deck.")
             .arg(domain::kMaxAceSpec);
+    case domain::DeckAddCheck::RadiantLimit:
+        return QCoreApplication::translate("DeckContents", "Só pode haver %1 Pokémon Radiante no deck.")
+            .arg(domain::kMaxRadiant);
     case domain::DeckAddCheck::NoCopiesLeft:
         return QCoreApplication::translate("DeckContents", "Todas as cópias de \"%1\" da sua coleção já estão no deck.")
             .arg(cardName);

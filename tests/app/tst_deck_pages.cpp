@@ -17,6 +17,7 @@
 #include "ui/image_cache.h"
 
 #include <QAction>
+#include <QComboBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -46,10 +47,11 @@ struct FakeCard
 
 // Coleção pequena: 5 Pikachu, 1 Estádio, 2 ACE SPEC diferentes, 12 Energias
 const FakeCard kCards[] = {
-    {"sv1-1", "Pikachu", "Pokémon", "Comum", "{}", 5},
-    {"sv1-2", "Raichu", "Pokémon", "Rara", "{}", 0},
+    {"sv1-1", "Pikachu", "Pokémon", "Comum", "{\"stage\":\"Básico\"}", 5},
+    {"sv1-2", "Raichu", "Pokémon", "Rara", "{\"stage\":\"Estágio 1\"}", 0},
     {"sv1-3", "Arena de Batalha", "Treinador", "Incomum", "{\"trainerType\":\"Estádio\"}", 1},
-    {"sv1-4", "Bola Mestra", "Treinador", "ACE SPEC Raro", "{\"trainerType\":\"Item\"}", 1},
+    {"sv1-4", "Bola Mestra", "Treinador", "ACE SPEC Raro",
+     "{\"trainerType\":\"Item\",\"legal\":{\"standard\":false,\"expanded\":true}}", 1},
     {"sv1-5", "Capa de Herói", "Treinador", "ACE SPEC Raro", "{\"trainerType\":\"Ferramenta\"}", 1},
     {"sv1-6", "Energia de Raio", "Energia", "Comum", "{\"energyType\":\"Normal\"}", 12},
 };
@@ -183,11 +185,32 @@ private slots:
         click(QStringLiteral("Energia de Raio"), 12);
 
         QCOMPARE(stat(page, QStringLiteral("total")), QStringLiteral("18/60"));
-        QCOMPARE(stat(page, QStringLiteral("Pokémon")), QStringLiteral("4"));
-        QCOMPARE(stat(page, QStringLiteral("Treinadores")), QStringLiteral("2"));
-        QCOMPARE(stat(page, QStringLiteral("Ginásios")), QStringLiteral("1"));
-        QCOMPARE(stat(page, QStringLiteral("ACE SPEC")), QStringLiteral("1/1"));
-        QCOMPARE(stat(page, QStringLiteral("Energias")), QStringLiteral("12"));
+        QCOMPARE(stat(page, QStringLiteral("pokemon")), QStringLiteral("4"));
+        QCOMPARE(stat(page, QStringLiteral("basic")), QStringLiteral("4"));
+        QCOMPARE(stat(page, QStringLiteral("trainers")), QStringLiteral("2"));
+        QCOMPARE(stat(page, QStringLiteral("items")), QStringLiteral("1"));
+        QCOMPARE(stat(page, QStringLiteral("stadiums")), QStringLiteral("1"));
+        QCOMPARE(stat(page, QStringLiteral("aceSpec")), QStringLiteral("1/1"));
+        QCOMPARE(stat(page, QStringLiteral("radiant")), QStringLiteral("0/1"));
+        QCOMPARE(stat(page, QStringLiteral("energies")), QStringLiteral("12"));
+        QCOMPARE(stat(page, QStringLiteral("basicEnergies")), QStringLiteral("12"));
+
+        // 18 cartas: incompleto, com a pendência no painel
+        auto *status = page.findChild<QLabel *>(QStringLiteral("deckStatus"));
+        auto *problems = page.findChild<QLabel *>(QStringLiteral("deckProblems"));
+        QCOMPARE(status->text(), QStringLiteral("Deck incompleto"));
+        QVERIFY2(problems->text().contains(QStringLiteral("Faltam 42 carta(s)")), qPrintable(problems->text()));
+        // A Bola Mestra (fora do Padrão nos dados de teste) aparece como pendência
+        QVERIFY2(problems->text().contains(QStringLiteral("não vale(m) no formato Padrão")),
+                 qPrintable(problems->text()));
+        // No Expandido ela vale; mudar o formato deixa o deck com alteração pendente
+        auto *format = page.findChild<QComboBox *>(QStringLiteral("deckFormat"));
+        QVERIFY(format);
+        format->setCurrentIndex(format->findData(int(domain::DeckFormat::Expanded)));
+        emit format->activated(format->currentIndex());
+        QVERIFY(!problems->text().contains(QStringLiteral("não vale")));
+        format->setCurrentIndex(format->findData(int(domain::DeckFormat::Standard)));
+        emit format->activated(format->currentIndex());
 
         // Em cima: Pokémon, Treinadores, Energias
         auto *deck = page.findChild<QListView *>(QStringLiteral("deckView"));
@@ -204,7 +227,7 @@ private slots:
 
         // [-] no deck tira uma cópia
         deckModel->setData(deckModel->index(0, 0), 3, ui::CardListModel::QuantityRole);
-        QCOMPARE(stat(page, QStringLiteral("Pokémon")), QStringLiteral("3"));
+        QCOMPARE(stat(page, QStringLiteral("pokemon")), QStringLiteral("3"));
         shot(&page, QStringLiteral("2-editor"));
 
         // Nada foi salvo sozinho

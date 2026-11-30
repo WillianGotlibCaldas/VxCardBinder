@@ -1,5 +1,9 @@
 #pragma once
 
+#include "domain/deck.h"
+
+#include <QHash>
+#include <QList>
 #include <QWidget>
 
 #include <functional>
@@ -105,19 +109,19 @@ private:
     vx::ui::CardDelegate *m_deckDelegate = nullptr;
     vx::ui::CardDelegate *m_collectionDelegate = nullptr;
     QLabel *m_emptyDeckHint = nullptr;
+    QComboBox *m_formatBox = nullptr;
+    vx::domain::DeckFormat m_savedFormat = vx::domain::DeckFormat::Standard;
     QLabel *m_totalLabel = nullptr;
     QProgressBar *m_totalBar = nullptr;
-    QLabel *m_pokemonValue = nullptr;
-    QLabel *m_trainerValue = nullptr;
-    QLabel *m_stadiumValue = nullptr;
-    QLabel *m_aceSpecValue = nullptr;
-    QLabel *m_energyValue = nullptr;
-    QLabel *m_unknownValue = nullptr;
-    QLabel *m_unknownLabel = nullptr;
+    QLabel *m_statusLabel = nullptr;   // "Deck válido" / "Deck incompleto"
+    QLabel *m_problemsLabel = nullptr; // o que falta para o deck valer
+    QHash<QString, QLabel *> m_statValues;     // valor de cada linha, por chave
+    QHash<QString, QList<QWidget *>> m_statRows; // bolinha, nome e valor
     QLabel *m_notice = nullptr;
     QLabel *m_collectionCount = nullptr;
     QLineEdit *m_search = nullptr;
     QComboBox *m_kindFilter = nullptr;
     QCheckBox *m_showAll = nullptr;
+    QCheckBox *m_onlyFormat = nullptr;
     QTimer *m_noticeTimer = nullptr;
 };

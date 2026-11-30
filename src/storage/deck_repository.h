@@ -20,6 +20,8 @@ public:
     QList<domain::DeckSummary> listDecks() const;
     // Não muda a data do deck (a ordem dentro do grupo continua a mesma)
     bool setFavorite(qint64 deckId, bool favorite);
+    // Formato do deck (Padrão, Expandido ou Livre)
+    bool setFormat(qint64 deckId, domain::DeckFormat format);
     // Deck novo com o nome dado e as mesmas cartas (não favorito); 0 em caso de erro
     qint64 duplicateDeck(qint64 deckId, const QString &name);
     // Id do deck novo; 0 em caso de erro
@@ -33,8 +35,8 @@ public:
     // entraram (ownedKey); a primeira vira a capa do deck.
     bool saveCards(qint64 deckId, const domain::DeckQuantities &cards, const QStringList &order);
 
-    // Tipo de cada carta do catálogo (Pokémon, Treinador, Estádio, Energia,
-    // ACE SPEC), juntando todos os idiomas: o primeiro que souber a categoria.
+    // Tipo de cada carta do catálogo (grupo, estágio, tipo de Treinador e de
+    // Energia, ACE SPEC, Radiante e legalidade), juntando todos os idiomas.
     domain::DeckCardTypes loadCardTypes() const;
 
     QString lastError() const { return m_lastError; }
