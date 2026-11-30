@@ -2,6 +2,7 @@
 
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QTimeZone>
 #include <QVariant>
 
 namespace vx::storage {
@@ -326,6 +327,79 @@ QByteArray CatalogRepository::sourceDocument(const QString &source, const QStrin
     return query.value(0).toString().toUtf8();
 }
 
+QDateTime CatalogRepository::sourceDocumentFetchedAt(const QString &source, const QString &language,
+                                                     const QString &endpoint, const QString &key) const
+{
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral(
+        "SELECT fetched_at FROM source_documents"
+        " WHERE source = :source AND language = :language AND endpoint = :endpoint AND doc_key = :doc_key"));
+    query.bindValue(QStringLiteral(":source"), source);
+    query.bindValue(QStringLiteral(":language"), language);
+    query.bindValue(QStringLiteral(":endpoint"), endpoint);
+    query.bindValue(QStringLiteral(":doc_key"), key.isNull() ? QStringLiteral("") : key);
+    if (!query.exec() || !query.next())
+        return {};
+    // datetime('now') do SQLite: "aaaa-mm-dd hh:mm:ss" em UTC
+    QDateTime when = QDateTime::fromString(query.value(0).toString(), QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+    when.setTimeZone(QTimeZone::UTC);
+    return when;
+}
+
+bool CatalogRepository::saveExtraCardImages(const QString &source, const QList<ExtraCardImage> &images)
+{
+    return inTransaction([&] {
+        QSqlQuery query(m_db);
+        query.prepare(QStringLiteral(
+            "INSERT INTO extra_card_images (card_id, source, image_url, source_card_id)"
+            " VALUES (:card_id, :source, :image_url, :source_card_id)"
+            " ON CONFLICT(card_id) DO UPDATE SET"
+            "   source = excluded.source, image_url = excluded.image_url,"
+            "   source_card_id = excluded.source_card_id, fetched_at = datetime('now')"));
+        for (const ExtraCardImage &image : images) {
+            query.bindValue(QStringLiteral(":card_id"), image.cardId);
+            query.bindValue(QStringLiteral(":source"), source);
+            query.bindValue(QStringLiteral(":image_url"), image.imageUrl);
+            query.bindValue(QStringLiteral(":source_card_id"), nullIfEmpty(image.sourceCardId));
+            if (!query.exec())
+                return fail(query.lastError().text());
+        }
+        return true;
+    });
+}
+
+QList<domain::Card> CatalogRepository::cardsWithoutImage(const QString &setId, const QString &nameLanguage) const
+{
+    QList<domain::Card> cards;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    query.prepare(QStringLiteral(
+        "SELECT c.id,"
+        "       COALESCE(MAX(CASE WHEN c.language = :language THEN c.local_id END), MAX(c.local_id)),"
+        "       COALESCE(MAX(CASE WHEN c.language = :language THEN c.name END), MAX(c.name))"
+        " FROM cards c"
+        " WHERE c.set_id = :set_id"
+        "   AND NOT EXISTS (SELECT 1 FROM extra_card_images e WHERE e.card_id = c.id)"
+        " GROUP BY c.id"
+        " HAVING MAX(c.image_url IS NOT NULL) = 0"
+        " ORDER BY MIN(c.position), c.id"));
+    query.bindValue(QStringLiteral(":language"), nameLanguage);
+    query.bindValue(QStringLiteral(":set_id"), setId);
+    if (!query.exec()) {
+        fail(query.lastError().text());
+        return cards;
+    }
+    while (query.next()) {
+        domain::Card card;
+        card.id = query.value(0).toString();
+        card.setId = setId;
+        card.localId = query.value(1).toString();
+        card.name = query.value(2).toString();
+        cards << card;
+    }
+    return cards;
+}
+
 namespace {
 
 QString placeholders(qsizetype count)
@@ -522,13 +596,30 @@ QList<domain::CatalogEntry> CatalogRepository::loadCatalog() const
         "          ROW_NUMBER() OVER (PARTITION BY c.id ORDER BY p.rank) AS rn"
         "   FROM cards c JOIN prio p ON p.language = c.language)"
         " SELECT ch.language, ch.id, ch.set_id, ch.local_id, ch.name,"
-        "        COALESCE(ch.image_url, (SELECT x.image_url FROM cards x JOIN prio p ON p.language = x.language"
-        "                                WHERE x.id = ch.id AND x.image_url IS NOT NULL"
-        "                                ORDER BY p.rank LIMIT 1)),"
+        // Imagem: idioma de maior prioridade que a tenha; depois a de outra
+        // fonte (pokemontcg.io); por último a do pacote do Pocket (vxpack:)
+        "        COALESCE((SELECT x.image_url FROM cards x JOIN prio p ON p.language = x.language"
+        "                   WHERE x.id = ch.id AND x.image_url IS NOT NULL AND x.image_url NOT LIKE 'vxpack:%'"
+        "                   ORDER BY p.rank LIMIT 1),"
+        "                 (SELECT e.image_url FROM extra_card_images e WHERE e.card_id = ch.id),"
+        "                 (SELECT x.image_url FROM cards x JOIN prio p ON p.language = x.language"
+        "                   WHERE x.id = ch.id AND x.image_url LIKE 'vxpack:%'"
+        "                   ORDER BY p.rank LIMIT 1)),"
         "        ch.rarity, ch.category, ch.illustrator, ch.position, ch.details_loaded,"
         "        ds.name, ds.card_count_official,"
-        // Variantes: objeto "variants" do idioma preferido que o tenha
-        "        (SELECT json_extract(x.source_json, '$.variants') FROM cards x JOIN prio p ON p.language = x.language"
+        // Variantes: objeto "variants" do idioma preferido que o tenha. Se o
+        // TCGdex gerou as variantes sozinho, um JSON enxuto com o necessário
+        // para domain::variantsFromJson usar os preços do TCGplayer
+        "        (SELECT CASE WHEN json_extract(x.source_json, '$.variants_detailed[0].variantId') = 'generated'"
+        "                THEN json_object("
+        "                  'variants', json(json_extract(x.source_json, '$.variants')),"
+        "                  'variants_detailed', (SELECT json_group_array(json_object('variantId',"
+        "                                                json_extract(d.value, '$.variantId')))"
+        "                                        FROM json_each(x.source_json, '$.variants_detailed') d),"
+        "                  'pricing', json_object('tcgplayer',"
+        "                                         json(json_extract(x.source_json, '$.pricing.tcgplayer'))))"
+        "                ELSE json_extract(x.source_json, '$.variants') END"
+        "           FROM cards x JOIN prio p ON p.language = x.language"
         "          WHERE x.id = ch.id AND x.source_json LIKE '%\"variants\"%'"
         "            AND CASE WHEN json_valid(x.source_json)"
         "                     THEN json_type(x.source_json, '$.variants') = 'object' ELSE 0 END"

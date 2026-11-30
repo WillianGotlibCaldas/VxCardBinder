@@ -28,14 +28,22 @@ public:
         DetailsLoadedRole,
         VariantRole,    // domain::CardVariant da linha
         VariantTagRole, // "B", "F", "RF" ou vazio
+        QuantityRole,   // quantas cópias o usuário tem deste acabamento (editável)
     };
+
+    static constexpr int kMaxQuantity = 999;
 
     explicit CardListModel(QObject *parent = nullptr);
 
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
+    // Só QuantityRole é editável (0 a kMaxQuantity).
+    bool setData(const QModelIndex &index, const QVariant &value, int role) override;
 
     void setEntries(QList<domain::CatalogEntry> entries);
+    // Coleção do usuário, carregada do banco. Só emite quantityChanged ao
+    // mover a quantidade de uma carta cujas variantes passaram a ser conhecidas.
+    void setQuantities(domain::OwnedQuantities quantities);
     void applyRarity(const QString &language, const QString &rarity, const QStringList &cardIds);
     void markRaritiesChecked(const QString &language);
     // Detalhe completo recém-salvo (regra R2): atualiza raridade, ilustrador e
@@ -48,6 +56,10 @@ public:
 
     // "001/226"; sem total oficial (promo), só "001".
     static QString formatNumber(const QString &localId, int officialCount);
+
+signals:
+    // Quantidade mudou e precisa ser salva (0 = apagar).
+    void quantityChanged(const QString &cardId, int variant, int quantity);
 
 private:
     struct Row
@@ -62,6 +74,12 @@ private:
     // Linhas da carta mudam quando as variantes mudam
     void replaceVariants(int entry, int newVariants);
     void emitEntryChanged(int entry, const QList<int> &roles);
+    // Quantidade guardada antes de as variantes serem conhecidas passa para o
+    // primeiro acabamento da carta.
+    void adoptUnknownQuantity(int entry);
+    int quantity(const Row &row) const;
+
+    domain::OwnedQuantities m_quantities;
 
     QList<domain::CatalogEntry> m_entries;
     QList<Row> m_rows;

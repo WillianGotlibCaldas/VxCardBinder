@@ -22,7 +22,7 @@ Ordem de preferência das fontes (código gravado na coluna `language`):
 | Prioridade | Código | Fonte | Conteúdo |
 |---|---|---|---|
 | 1 | `pt-br` | TCGdex | TCG Pocket em português, com imagens |
-| 2 | `pt-pocketdb` | [pokemon-tcg-pocket-database](https://github.com/flibustier/pokemon-tcg-pocket-database) (MIT) | TCG Pocket em português, mais completo, sem imagens |
+| 2 | `pt-pocketdb` | [pokemon-tcg-pocket-database](https://github.com/flibustier/pokemon-tcg-pocket-database) (MIT) | TCG Pocket em português, mais completo; imagens em inglês no pacote da versão (ver item 4) |
 | 3 | `pt` | TCGdex | TCG físico em português |
 | 4 | `en` | TCGdex | Inglês (reserva) |
 
@@ -40,6 +40,19 @@ Como a regra é aplicada:
 4. **Imagem**: se a carta escolhida não tem imagem, usa-se a imagem do próximo
    idioma que tenha. Se a imagem em português existe na fonte mas não abre
    (erro 404), tenta-se a mesma imagem em inglês.
+   Quando nenhum idioma tem imagem, valem, nesta ordem, duas reservas finais:
+   - **pokemontcg.io** ([pokemon-tcg-data](https://github.com/PokemonTCG/pokemon-tcg-data),
+     em inglês): para coleções físicas sem imagem no TCGdex. A carta é ligada
+     pelo número, conferindo o nome em inglês; se a numeração for outra, pelo
+     nome, quando ele é único na coleção. A ligação fica na tabela
+     `extra_card_images` e a lista de cartas da fonte em `source_documents`
+     (renovada depois de 30 dias). Coleções ligadas: tabela em
+     `PokemonTcgDataClient`.
+   - **Pacote do TCG Pocket** (`dist.zip` da versão da base comunitária, em
+     inglês): baixado uma vez por versão, só as imagens das cartas são
+     extraídas para a biblioteca. Cada carta da base aponta para
+     `vxpack://pocketdb/en/tcgp/<coleção>/<número>`; esse endereço nunca é
+     baixado sozinho.
 5. **Identificação**: carta exibida em inglês recebe o selo `EN` na grade.
    Fontes cujo código começa com `pt` não recebem selo.
 
@@ -50,6 +63,8 @@ Onde fica no código:
   (`CatalogRepository::loadCatalog`), com a lista de prioridade definida em
   `src/app/main.cpp`.
 - A reserva de imagem com erro fica em `ui/ImageCache`.
+- Reservas finais de imagem: `services/PokemonTcgImageService` e
+  `services/PocketImagePackService`.
 
 ## R2. Tudo o que a fonte devolve fica no banco
 
@@ -122,3 +137,7 @@ Definida em 2026-11-27.
    são buscados em PNG.
 7. **Indisponível**: imagem que não existe na fonte fica registrada como
    `unavailable` e só é tentada de novo depois de 30 dias.
+8. **Outras fontes**: imagens do pokemontcg.io ficam em `pokemontcg` (ou
+   `scrydex`, servidor das coleções novas) e são PNG. Imagens do pacote do
+   TCG Pocket ficam em `pocketdben	cgp<coleção><número>low.webp`,
+   colocadas pelo instalador do pacote.

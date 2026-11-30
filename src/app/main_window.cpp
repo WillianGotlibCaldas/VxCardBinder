@@ -3,22 +3,25 @@
 #include "main_menu.h"
 #include "services/catalog_sync_service.h"
 #include "storage/catalog_repository.h"
+#include "storage/collection_repository.h"
 #include "ui/card_delegate.h"
+#include "ui/card_filter_proxy.h"
 #include "ui/card_list_model.h"
 #include "ui/image_cache.h"
 
+#include <QButtonGroup>
 #include <QDate>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QListView>
-#include <QRegularExpression>
 #include <QSet>
-#include <QSortFilterProxyModel>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -29,18 +32,20 @@ constexpr int kSetIdRole = Qt::UserRole + 1;
 } // namespace
 
 MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
+                       vx::storage::CollectionRepository *collection,
                        vx::services::CatalogSyncService *sync,
                        vx::ui::ImageCache *images,
                        QWidget *parent)
     : QMainWindow(parent)
     , m_repository(repository)
+    , m_collection(collection)
     , m_pages(new QStackedWidget(this))
     , m_mainMenu(new MainMenu(this))
     , m_collectionPage(new QSplitter(Qt::Horizontal, this))
     , m_deckPage(nullptr)
     , m_navigationBar(nullptr)
     , m_model(new vx::ui::CardListModel(this))
-    , m_proxy(new QSortFilterProxyModel(this))
+    , m_proxy(new vx::ui::CardFilterProxy(this))
     , m_setTree(new QTreeWidget(this))
     , m_view(new QListView(this))
     , m_countLabel(new QLabel(this))
@@ -49,9 +54,12 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     setWindowTitle(QStringLiteral("VxCardBinder"));
     resize(1280, 800);
 
-    // Filtro por coleção: compara o id inteiro da coleção
+    // Filtro por coleção (menu lateral) e por posse (barra acima da grade)
     m_proxy->setSourceModel(m_model);
-    m_proxy->setFilterRole(vx::ui::CardListModel::SetKeyRole);
+
+    // Coleção do usuário: carrega do banco e salva a cada +/-
+    m_model->setQuantities(m_collection->loadQuantities());
+    connect(m_model, &vx::ui::CardListModel::quantityChanged, this, &MainWindow::saveQuantity);
 
     // Navegação: volta ao menu principal a partir de qualquer área
     m_navigationBar = addToolBar(tr("Navegação"));
@@ -85,8 +93,16 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     m_view->setItemDelegate(new vx::ui::CardDelegate(images, m_view));
     m_view->setModel(m_proxy);
 
+    // Lado direito: filtro Todas / Tenho / Não tenho acima da grade
+    auto *cardsPane = new QWidget(this);
+    auto *cardsLayout = new QVBoxLayout(cardsPane);
+    cardsLayout->setContentsMargins(0, 0, 0, 0);
+    cardsLayout->setSpacing(0);
+    cardsLayout->addWidget(createOwnershipFilter());
+    cardsLayout->addWidget(m_view, 1);
+
     m_collectionPage->addWidget(m_setTree);
-    m_collectionPage->addWidget(m_view);
+    m_collectionPage->addWidget(cardsPane);
     m_collectionPage->setStretchFactor(0, 0);
     m_collectionPage->setStretchFactor(1, 1);
     m_collectionPage->setChildrenCollapsible(false);
@@ -112,6 +128,7 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     // Linhas entram e saem quando as variantes chegam: atualiza o contador
     connect(m_proxy, &QAbstractItemModel::rowsInserted, this, &MainWindow::updateCount);
     connect(m_proxy, &QAbstractItemModel::rowsRemoved, this, &MainWindow::updateCount);
+    connect(m_proxy, &QAbstractItemModel::modelReset, this, &MainWindow::updateCount);
 
     // Cartas da coleção aberta: avisa uma vez, depois que a troca assenta (regra R3)
     m_priorityTimer->setSingleShot(true);
@@ -183,6 +200,48 @@ QWidget *MainWindow::createDeckPage()
     return page;
 }
 
+QWidget *MainWindow::createOwnershipFilter()
+{
+    using Ownership = vx::ui::CardFilterProxy::Ownership;
+
+    auto *bar = new QWidget(this);
+    auto *layout = new QHBoxLayout(bar);
+    layout->setContentsMargins(8, 6, 8, 6);
+    layout->addStretch();
+
+    // Possuo: as que tenho; Inserir: as que faltam na coleção; Todas
+    m_ownershipButtons = new QButtonGroup(bar);
+    m_ownershipButtons->setExclusive(true);
+    const QList<QPair<QString, Ownership>> options = {{tr("Possuo"), Ownership::Owned},
+                                                      {tr("Inserir"), Ownership::Missing},
+                                                      {tr("Todas"), Ownership::All}};
+    for (const auto &[label, ownership] : options) {
+        auto *button = new QToolButton(bar);
+        button->setText(label);
+        button->setCheckable(true);
+        button->setChecked(ownership == Ownership::All);
+        button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        button->setMinimumWidth(90);
+        m_ownershipButtons->addButton(button, static_cast<int>(ownership));
+        layout->addWidget(button);
+    }
+    layout->addStretch();
+
+    connect(m_ownershipButtons, &QButtonGroup::idClicked, this, [this](int id) {
+        m_proxy->setOwnership(static_cast<Ownership>(id));
+        m_view->scrollToTop();
+        updateCount();
+        schedulePriorityCards();
+    });
+    return bar;
+}
+
+void MainWindow::saveQuantity(const QString &cardId, int variant, int quantity)
+{
+    if (!m_collection->setQuantity(cardId, variant, quantity))
+        showStatus(tr("Não foi possível salvar a quantidade: %1").arg(m_collection->lastError()));
+}
+
 void MainWindow::schedulePriorityCards()
 {
     m_priorityTimer->start();
@@ -217,7 +276,7 @@ void MainWindow::reloadCatalog()
 
 void MainWindow::rebuildSetTree()
 {
-    const QString previous = m_currentSetId;
+    const QString previous = m_proxy->setId();
 
     QSignalBlocker blocker(m_setTree);
     m_setTree->clear();
@@ -257,10 +316,8 @@ void MainWindow::selectSet(QTreeWidgetItem *item)
 
 void MainWindow::applySetFilter(const QString &setId)
 {
-    const bool changed = setId != m_currentSetId;
-    m_currentSetId = setId;
-    m_proxy->setFilterRegularExpression(
-        QRegularExpression(QRegularExpression::anchoredPattern(QRegularExpression::escape(setId))));
+    const bool changed = setId != m_proxy->setId();
+    m_proxy->setSetId(setId);
     if (changed)
         m_view->scrollToTop();
     updateCount();

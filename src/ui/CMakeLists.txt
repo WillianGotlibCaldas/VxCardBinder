@@ -3,6 +3,8 @@
 add_library(vx_ui STATIC
     card_delegate.h
     card_delegate.cpp
+    card_filter_proxy.h
+    card_filter_proxy.cpp
     card_list_model.h
     card_list_model.cpp
     image_cache.h

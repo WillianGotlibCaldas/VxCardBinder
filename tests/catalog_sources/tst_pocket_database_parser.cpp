@@ -48,7 +48,9 @@ private slots:
         QCOMPARE(cards.at(0).localId, QStringLiteral("001"));
         QCOMPARE(cards.at(0).rarity, QStringLiteral("One Diamond"));
         QVERIFY(cards.at(0).detailsLoaded);
-        QVERIFY(cards.at(0).imageUrl.isEmpty());
+        // Imagem do pacote da versão: código e número como no pacote
+        QCOMPARE(cards.at(0).imageUrl, QStringLiteral("vxpack://pocketdb/en/tcgp/A1/1"));
+        QCOMPARE(cards.at(2).imageUrl, QStringLiteral("vxpack://pocketdb/en/tcgp/PROMO-A/1"));
         QCOMPARE(cards.at(1).id, QStringLiteral("A1-284"));
         QCOMPARE(cards.at(1).rarity, QStringLiteral("Crown"));
         QCOMPARE(cards.at(1).position, 1);

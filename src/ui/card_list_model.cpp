@@ -42,6 +42,7 @@ QVariant CardListModel::data(const QModelIndex &index, int role) const
             tip += tr("\nRaridade: %1").arg(entry.card.rarity);
         if (!entry.card.illustrator.isEmpty())
             tip += tr("\nIlustração: %1").arg(entry.card.illustrator);
+        tip += tr("\nNa coleção: %1").arg(quantity(row));
         return tip;
     }
     case CardIdRole:
@@ -64,9 +65,37 @@ QVariant CardListModel::data(const QModelIndex &index, int role) const
         return static_cast<int>(row.variant);
     case VariantTagRole:
         return domain::variantTag(row.variant);
+    case QuantityRole:
+        return quantity(row);
     default:
         return {};
     }
+}
+
+bool CardListModel::setData(const QModelIndex &index, const QVariant &value, int role)
+{
+    if (role != QuantityRole || !index.isValid() || index.row() >= m_rows.size())
+        return false;
+
+    const Row &row = m_rows.at(index.row());
+    const int wanted = qBound(0, value.toInt(), kMaxQuantity);
+    if (wanted == quantity(row))
+        return false;
+
+    const QString &cardId = m_entries.at(row.entry).card.id;
+    const QString key = domain::ownedKey(cardId, row.variant);
+    if (wanted > 0)
+        m_quantities.insert(key, wanted);
+    else
+        m_quantities.remove(key);
+    emit dataChanged(index, index, {QuantityRole, Qt::ToolTipRole});
+    emit quantityChanged(cardId, row.variant, wanted);
+    return true;
+}
+
+int CardListModel::quantity(const Row &row) const
+{
+    return m_quantities.value(domain::ownedKey(m_entries.at(row.entry).card.id, row.variant));
 }
 
 void CardListModel::setEntries(QList<domain::CatalogEntry> entries)
@@ -75,7 +104,36 @@ void CardListModel::setEntries(QList<domain::CatalogEntry> entries)
     m_entries = std::move(entries);
     rebuildRows();
     rebuildIndex();
+    for (int entry = 0; entry < m_entries.size(); ++entry)
+        adoptUnknownQuantity(entry);
     endResetModel();
+}
+
+void CardListModel::setQuantities(domain::OwnedQuantities quantities)
+{
+    m_quantities = std::move(quantities);
+    for (int entry = 0; entry < m_entries.size(); ++entry)
+        adoptUnknownQuantity(entry);
+    if (!m_rows.isEmpty())
+        emit dataChanged(index(0), index(static_cast<int>(m_rows.size()) - 1), {QuantityRole, Qt::ToolTipRole});
+}
+
+void CardListModel::adoptUnknownQuantity(int entry)
+{
+    const QList<domain::CardVariant> variants = domain::variantList(m_entries.at(entry).card.variants);
+    if (variants.first() == domain::VariantUnknown)
+        return;
+    const QString &cardId = m_entries.at(entry).card.id;
+    const int pending = m_quantities.take(domain::ownedKey(cardId, domain::VariantUnknown));
+    if (pending <= 0)
+        return;
+
+    const QString target = domain::ownedKey(cardId, variants.first());
+    const int total = qMin(kMaxQuantity, m_quantities.value(target) + pending);
+    m_quantities.insert(target, total);
+    // Sempre salva (também na carga do banco): o registro antigo sai
+    emit quantityChanged(cardId, domain::VariantUnknown, 0);
+    emit quantityChanged(cardId, variants.first(), total);
 }
 
 void CardListModel::rebuildRows()
@@ -130,6 +188,7 @@ void CardListModel::emitEntryChanged(int entry, const QList<int> &roles)
 void CardListModel::replaceVariants(int entry, int newVariants)
 {
     m_entries[entry].card.variants = newVariants;
+    adoptUnknownQuantity(entry);
 
     const QList<domain::CardVariant> wanted = domain::variantList(newVariants);
     const int first = m_firstRow.at(entry);
@@ -161,7 +220,7 @@ void CardListModel::replaceVariants(int entry, int newVariants)
 
     if (common > 0)
         emit dataChanged(index(first), index(first + common - 1),
-                         {VariantRole, VariantTagRole, Qt::ToolTipRole});
+                         {VariantRole, VariantTagRole, QuantityRole, Qt::ToolTipRole});
 }
 
 void CardListModel::applyRarity(const QString &language, const QString &rarity, const QStringList &cardIds)

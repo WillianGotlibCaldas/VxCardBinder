@@ -4,6 +4,7 @@
 #include "ui/image_cache.h"
 #include "ui/rarity_symbol.h"
 
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QtMath>
@@ -17,8 +18,36 @@ constexpr int kImageHeight = 251; // proporção da carta física (63 x 88 mm)
 constexpr int kPadding = 8;
 constexpr int kHeaderHeight = 38;
 constexpr int kFooterHeight = 24;
+constexpr int kCounterHeight = 26;
 constexpr int kGap = 4;
 constexpr qreal kRadius = 8.0;
+// Imagem da carta que o usuário não tem: 60% de opacidade
+constexpr qreal kMissingOpacity = 0.60;
+
+constexpr int kButtonWidth = 28;
+constexpr int kButtonHeight = 22;
+constexpr int kValueWidth = 44;
+
+// Contador da linha de baixo: [-] quantidade [+], centralizado na célula
+struct CounterRects
+{
+    QRect minus;
+    QRect value;
+    QRect plus;
+};
+
+CounterRects counterRects(const QRect &cellRect)
+{
+    const QRect content = cellRect.adjusted(kPadding, kPadding, -kPadding, -kPadding);
+    const int top = content.bottom() + 1 - kCounterHeight;
+    const int y = top + (kCounterHeight - kButtonHeight) / 2;
+    const int left = content.left() + (content.width() - 2 * kButtonWidth - kValueWidth) / 2;
+    CounterRects rects;
+    rects.minus = QRect(left, y, kButtonWidth, kButtonHeight);
+    rects.value = QRect(rects.minus.right() + 1, top, kValueWidth, kCounterHeight);
+    rects.plus = QRect(rects.value.right() + 1, y, kButtonWidth, kButtonHeight);
+    return rects;
+}
 
 } // namespace
 
@@ -31,7 +60,8 @@ CardDelegate::CardDelegate(ImageCache *images, QObject *parent)
 QSize CardDelegate::cellSize()
 {
     return {kImageWidth + 2 * kPadding,
-            kPadding + kHeaderHeight + kGap + kImageHeight + kGap + kFooterHeight + kPadding};
+            kPadding + kHeaderHeight + kGap + kImageHeight + kGap + kFooterHeight + kGap + kCounterHeight
+                + kPadding};
 }
 
 QSize CardDelegate::sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const
@@ -54,6 +84,8 @@ void CardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, 
     painter->setPen(QPen(selected ? palette.highlight().color() : palette.mid().color(), selected ? 2.0 : 1.0));
     painter->setBrush(hovered ? palette.alternateBase() : palette.base());
     painter->drawRoundedRect(cell, kRadius, kRadius);
+
+    const int quantity = index.data(CardListModel::QuantityRole).toInt();
 
     const QRect content = option.rect.adjusted(kPadding, kPadding, -kPadding, -kPadding);
     const QRect header(content.left(), content.top(), content.width(), kHeaderHeight);
@@ -87,7 +119,10 @@ void CardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, 
         QPainterPath clip;
         clip.addRoundedRect(target, 6, 6);
         painter->setClipPath(clip);
+        // Carta que o usuário não tem: só a imagem fica mais apagada
+        painter->setOpacity(quantity > 0 ? 1.0 : kMissingOpacity);
         painter->drawPixmap(target, pixmap);
+        painter->setOpacity(1.0);
         painter->setClipping(false);
     } else {
         painter->setPen(QPen(palette.mid().color(), 1.0, Qt::DashLine));
@@ -179,7 +214,54 @@ void CardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, 
         painter->drawText(tagRect, Qt::AlignCenter, tag);
     }
 
+    // Contador: [-] quantidade [+]
+    const CounterRects counter = counterRects(option.rect);
+    auto drawButton = [&](const QRect &rect, bool plus, bool enabled) {
+        painter->setPen(QPen(palette.mid().color(), 1.0));
+        painter->setBrush(enabled ? palette.button() : palette.window());
+        painter->drawRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), 5, 5);
+        const QColor sign = enabled ? palette.buttonText().color() : palette.placeholderText().color();
+        painter->setPen(QPen(sign, 2.0, Qt::SolidLine, Qt::RoundCap));
+        const QPointF c = QRectF(rect).center();
+        painter->drawLine(QPointF(c.x() - 5, c.y()), QPointF(c.x() + 5, c.y()));
+        if (plus)
+            painter->drawLine(QPointF(c.x(), c.y() - 5), QPointF(c.x(), c.y() + 5));
+    };
+    drawButton(counter.minus, false, quantity > 0);
+    drawButton(counter.plus, true, quantity < CardListModel::kMaxQuantity);
+
+    QFont valueFont = option.font;
+    valueFont.setBold(quantity > 0);
+    painter->setFont(valueFont);
+    painter->setPen(quantity > 0 ? palette.text().color() : palette.placeholderText().color());
+    painter->drawText(counter.value, Qt::AlignCenter, QString::number(quantity));
+
     painter->restore();
+}
+
+bool CardDelegate::editorEvent(QEvent *event, QAbstractItemModel *model, const QStyleOptionViewItem &option,
+                               const QModelIndex &index)
+{
+    // Clique nos botões do contador (o duplo clique conta como dois cliques)
+    if (event->type() != QEvent::MouseButtonPress && event->type() != QEvent::MouseButtonDblClick)
+        return QStyledItemDelegate::editorEvent(event, model, option, index);
+    const auto *mouse = static_cast<QMouseEvent *>(event);
+    if (mouse->button() != Qt::LeftButton)
+        return QStyledItemDelegate::editorEvent(event, model, option, index);
+
+    const CounterRects counter = counterRects(option.rect);
+    const QPoint pos = mouse->position().toPoint();
+    int delta = 0;
+    if (counter.minus.contains(pos))
+        delta = -1;
+    else if (counter.plus.contains(pos))
+        delta = 1;
+    else
+        return QStyledItemDelegate::editorEvent(event, model, option, index);
+
+    const int quantity = index.data(CardListModel::QuantityRole).toInt();
+    model->setData(index, quantity + delta, CardListModel::QuantityRole);
+    return true;
 }
 
 } // namespace vx::ui
