@@ -7,6 +7,9 @@ function(vx_add_test name)
     add_test(NAME ${name} COMMAND ${name})
 endfunction()
 
+vx_add_test(tst_crash_log foundation/tst_crash_log.cpp)
+target_link_libraries(tst_crash_log PRIVATE vx_foundation)
+
 vx_add_test(tst_catalog_repository storage/tst_catalog_repository.cpp)
 target_link_libraries(tst_catalog_repository PRIVATE vx_storage)
 
@@ -24,3 +27,8 @@ target_link_libraries(tst_image_library PRIVATE vx_services)
 
 vx_add_test(tst_card_list_model ui/tst_card_list_model.cpp)
 target_link_libraries(tst_card_list_model PRIVATE vx_ui)
+
+# Desenha widgets: roda sem janela visível
+vx_add_test(tst_card_row_delegate ui/tst_card_row_delegate.cpp)
+target_link_libraries(tst_card_row_delegate PRIVATE vx_ui)
+set_tests_properties(tst_card_row_delegate PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

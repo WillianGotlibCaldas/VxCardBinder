@@ -3,6 +3,7 @@
 #include <QMainWindow>
 
 class QButtonGroup;
+class QIcon;
 class QLabel;
 class QListView;
 class QSplitter;
@@ -24,14 +25,21 @@ class CollectionRepository;
 class ImageRepository;
 }
 namespace vx::ui {
+class CardDelegate;
 class CardFilterProxy;
+class CardRowDelegate;
+class CardRowHeader;
 class CardListModel;
 class ImageCache;
 }
 
-// Janela principal do VxCardBinder. Abre no menu principal, que leva à
-// "Coleção" (menu lateral com as coleções e, ao lado, a grade com as cartas
-// da coleção escolhida, uma por acabamento) ou ao "Deck".
+// Janela principal do VxCardBinder. Abre no menu principal, que leva aos
+// "Decks" ou à "Coleção" (menu lateral com as coleções e, ao lado, a grade
+// com as cartas da coleção escolhida, uma por acabamento).
+// A Coleção tem dois modos na mesma página:
+//   Minha coleção : só as cartas que o usuário tem, sem alterar quantidades
+//   Biblioteca    : todo o catálogo, com os contadores [-] [+]
+//                   ("Editar Coleção"; o botão "Minha coleção" volta)
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -54,7 +62,10 @@ public slots:
     void reloadCatalog();
     void showStatus(const QString &message);
     void showMainMenu();
+    // Coleção em "Minha coleção" (somente leitura)
     void showCollection();
+    // Coleção em modo de edição: a biblioteca de cartas
+    void showLibrary();
     void showDeck();
     void showSources();
 
@@ -74,13 +85,31 @@ private:
     void updateCount();
     void updateNavigation();
     QWidget *createDeckPage();
-    QWidget *createOwnershipFilter();
+    // Barra acima das cartas: botão à esquerda, título, visualização à direita
+    QWidget *createCollectionBar();
+    // Troca entre "Minha coleção" (false) e a biblioteca (true)
+    void setCollectionEditing(bool editing);
+    // Em "Minha coleção", o menu lateral só mostra coleções com cartas do usuário
+    void updateSetVisibility();
+
+    // Cartas em grade de miniaturas (com imagem) ou em lista (sem imagem)
+    enum class CardViewMode { Thumbnails, List };
+    QWidget *createViewToggle(QWidget *parent);
+    QIcon viewModeIcon(CardViewMode mode) const;
+    void setCardViewMode(CardViewMode mode);
     void saveQuantity(const QString &cardId, int variant, int quantity);
 
     vx::storage::CatalogRepository *m_repository;
     vx::storage::CollectionRepository *m_collection;
     vx::ui::ImageCache *m_images;
-    QButtonGroup *m_ownershipButtons = nullptr;
+    bool m_editingCollection = false;
+    QLabel *m_myCollectionTitle = nullptr;   // título de "Minha coleção"
+    QWidget *m_editCollectionButton = nullptr; // abre a biblioteca
+    QWidget *m_myCollectionButton = nullptr;   // volta da biblioteca para "Minha coleção"
+    QButtonGroup *m_viewButtons = nullptr;
+    vx::ui::CardDelegate *m_gridDelegate = nullptr;
+    vx::ui::CardRowDelegate *m_rowDelegate = nullptr;
+    vx::ui::CardRowHeader *m_rowHeader = nullptr;
     QStackedWidget *m_pages;
     MainMenu *m_mainMenu;
     QSplitter *m_collectionPage;

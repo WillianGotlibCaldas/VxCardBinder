@@ -5,6 +5,7 @@
 #include "catalog_sources/pokemon_tcg_data_client.h"
 #include "catalog_sources/tcgdex_client.h"
 #include "foundation/app_paths.h"
+#include "foundation/crash_log.h"
 #include "services/card_detail_collector.h"
 #include "services/catalog_sync_service.h"
 #include "services/image_library.h"
@@ -25,6 +26,10 @@
 
 int main(int argc, char *argv[])
 {
+    // Se o programa travar, grava a pilha e um minidump em
+    // %LOCALAPPDATA%\VxCardBinder\crashes
+    vx::foundation::installCrashLog(vx::foundation::crashLogDir());
+
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("VxCardBinder"));
     QApplication::setOrganizationName(QStringLiteral("VxCardBinder"));
