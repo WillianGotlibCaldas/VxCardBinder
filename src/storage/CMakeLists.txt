@@ -26,4 +26,5 @@ qt_add_resources(vx_storage "vx_storage_migrations"
         migrations/006_colecao_do_usuario.sql
         migrations/007_imagens_do_pacote_pocket.sql
         migrations/008_imagens_de_outras_fontes.sql
+        migrations/009_numeracao_oficial_pocket.sql
 )

@@ -17,18 +17,18 @@ constexpr int kImageWidth = 180;
 constexpr int kImageHeight = 251; // proporção da carta física (63 x 88 mm)
 constexpr int kPadding = 8;
 constexpr int kHeaderHeight = 38;
-constexpr int kFooterHeight = 24;
-constexpr int kCounterHeight = 26;
-constexpr int kGap = 4;
+// Linha de baixo: TAG + raridade à esquerda, contador à direita
+constexpr int kFooterHeight = 30;
+constexpr int kGap = 6;
 constexpr qreal kRadius = 8.0;
 // Imagem da carta que o usuário não tem: 60% de opacidade
 constexpr qreal kMissingOpacity = 0.60;
 
-constexpr int kButtonWidth = 28;
-constexpr int kButtonHeight = 22;
-constexpr int kValueWidth = 44;
+constexpr int kButtonWidth = 30;
+constexpr int kButtonHeight = 26;
+constexpr int kValueWidth = 30;
 
-// Contador da linha de baixo: [-] quantidade [+], centralizado na célula
+// Contador da linha de baixo: [-] quantidade [+], alinhado à direita da célula
 struct CounterRects
 {
     QRect minus;
@@ -39,12 +39,12 @@ struct CounterRects
 CounterRects counterRects(const QRect &cellRect)
 {
     const QRect content = cellRect.adjusted(kPadding, kPadding, -kPadding, -kPadding);
-    const int top = content.bottom() + 1 - kCounterHeight;
-    const int y = top + (kCounterHeight - kButtonHeight) / 2;
-    const int left = content.left() + (content.width() - 2 * kButtonWidth - kValueWidth) / 2;
+    const int top = content.bottom() + 1 - kFooterHeight;
+    const int y = top + (kFooterHeight - kButtonHeight) / 2;
+    const int left = content.right() + 1 - 2 * kButtonWidth - kValueWidth;
     CounterRects rects;
     rects.minus = QRect(left, y, kButtonWidth, kButtonHeight);
-    rects.value = QRect(rects.minus.right() + 1, top, kValueWidth, kCounterHeight);
+    rects.value = QRect(rects.minus.right() + 1, top, kValueWidth, kFooterHeight);
     rects.plus = QRect(rects.value.right() + 1, y, kButtonWidth, kButtonHeight);
     return rects;
 }
@@ -60,8 +60,7 @@ CardDelegate::CardDelegate(ImageCache *images, QObject *parent)
 QSize CardDelegate::cellSize()
 {
     return {kImageWidth + 2 * kPadding,
-            kPadding + kHeaderHeight + kGap + kImageHeight + kGap + kFooterHeight + kGap + kCounterHeight
-                + kPadding};
+            kPadding + kHeaderHeight + kGap + kImageHeight + kGap + kFooterHeight + kPadding};
 }
 
 QSize CardDelegate::sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const
@@ -92,7 +91,7 @@ void CardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, 
     const QRect imageRect(content.left(), header.bottom() + 1 + kGap, content.width(), kImageHeight);
     const QRect footer(content.left(), imageRect.bottom() + 1 + kGap, content.width(), kFooterHeight);
 
-    // Topo: coleção (negrito) + numeração
+    // Topo: coleção (negrito, centralizada); abaixo, numeração + nome da carta
     QFont setFont = option.font;
     setFont.setBold(true);
     const QFontMetrics setMetrics(setFont);
@@ -103,10 +102,19 @@ void CardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, 
     painter->drawText(QRect(header.left(), header.top(), header.width(), header.height() / 2),
                       Qt::AlignHCenter | Qt::AlignVCenter, setName);
 
+    const QRect infoRow(header.left(), header.top() + header.height() / 2, header.width(), header.height() / 2);
+    const QString number = index.data(CardListModel::NumberRole).toString();
+    const int numberWidth = option.fontMetrics.horizontalAdvance(number);
     painter->setFont(option.font);
     painter->setPen(palette.placeholderText().color());
-    painter->drawText(QRect(header.left(), header.top() + header.height() / 2, header.width(), header.height() / 2),
-                      Qt::AlignHCenter | Qt::AlignVCenter, index.data(CardListModel::NumberRole).toString());
+    painter->drawText(infoRow, Qt::AlignLeft | Qt::AlignVCenter, number);
+
+    const int nameLeft = infoRow.left() + numberWidth + (number.isEmpty() ? 0 : 6);
+    const QRect nameRect(nameLeft, infoRow.top(), infoRow.right() + 1 - nameLeft, infoRow.height());
+    const QString cardName =
+        option.fontMetrics.elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight, nameRect.width());
+    painter->setPen(palette.text().color());
+    painter->drawText(nameRect, Qt::AlignLeft | Qt::AlignVCenter, cardName);
 
     // Meio: imagem
     ImageCache::State state = ImageCache::State::Unavailable;
@@ -154,44 +162,22 @@ void CardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, 
         painter->drawText(badge, Qt::AlignCenter, badgeText);
     }
 
-    // Rodapé: ícone da raridade + TAG do acabamento (B, F, RF), centralizados
+    // Rodapé: TAG do acabamento (B, F, RF) + ícone da raridade à esquerda; contador à direita
+    const CounterRects counter = counterRects(option.rect);
     const QString rarityName = index.data(CardListModel::RarityRole).toString();
     const bool loaded = index.data(CardListModel::DetailsLoadedRole).toBool();
     const RaritySymbol symbol = loaded ? raritySymbol(rarityName) : RaritySymbol{};
-    const qreal symbolSize = 14.0;
+    const qreal symbolSize = 16.0;
 
     const QString tag = index.data(CardListModel::VariantTagRole).toString();
     QFont tagFont = option.font;
     tagFont.setBold(true);
     const QFontMetrics tagMetrics(tagFont);
-    const int tagWidth = tag.isEmpty() ? 0 : qMax(tagMetrics.horizontalAdvance(tag) + 12, tagMetrics.height() + 6);
-    const int tagHeight = tagMetrics.height() + 2;
-    const int gap = tag.isEmpty() ? 0 : 6;
+    const int tagWidth = tag.isEmpty() ? 0 : qMax(tagMetrics.horizontalAdvance(tag) + 14, kButtonHeight + 6);
+    const int tagHeight = kButtonHeight;
+    const int gap = tag.isEmpty() ? 0 : 8;
 
-    // Sem ícone conhecido: texto (carregando, sem raridade ou nome da fonte)
-    QString rarityText;
-    if (!symbol.isValid()) {
-        if (!loaded)
-            rarityText = tr("...");
-        else if (rarityName.isEmpty() || rarityName == u"None")
-            rarityText = tr("Sem raridade");
-        else
-            rarityText = rarityName;
-        rarityText = option.fontMetrics.elidedText(rarityText, Qt::ElideRight, footer.width() - tagWidth - gap);
-    }
-    const int rarityWidth = symbol.isValid() ? qCeil(raritySymbolWidth(symbol, symbolSize))
-                                             : option.fontMetrics.horizontalAdvance(rarityText);
-
-    int x = footer.left() + (footer.width() - rarityWidth - gap - tagWidth) / 2;
-    if (symbol.isValid()) {
-        paintRaritySymbol(painter, QPointF(x, footer.center().y() - symbolSize / 2.0 + 0.5), symbolSize, symbol);
-    } else {
-        painter->setFont(option.font);
-        painter->setPen(palette.text().color());
-        painter->drawText(QRect(x, footer.top(), rarityWidth, footer.height()), Qt::AlignCenter, rarityText);
-    }
-    x += rarityWidth + gap;
-
+    int x = footer.left();
     if (!tag.isEmpty()) {
         const QRect tagRect(x, footer.top() + (footer.height() - tagHeight) / 2, tagWidth, tagHeight);
         QColor fill;
@@ -208,14 +194,33 @@ void CardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, 
         }
         painter->setPen(Qt::NoPen);
         painter->setBrush(fill);
-        painter->drawRoundedRect(tagRect, 4, 4);
+        painter->drawRoundedRect(tagRect, 5, 5);
         painter->setFont(tagFont);
         painter->setPen(Qt::white);
         painter->drawText(tagRect, Qt::AlignCenter, tag);
     }
+    x += tagWidth + gap;
+
+    // Sem ícone conhecido: texto (carregando, sem raridade ou nome da fonte)
+    const int rarityRoom = qMax(0, counter.minus.left() - 6 - x);
+    if (symbol.isValid()) {
+        paintRaritySymbol(painter, QPointF(x, footer.center().y() - symbolSize / 2.0 + 0.5), symbolSize, symbol);
+    } else {
+        QString rarityText;
+        if (!loaded)
+            rarityText = tr("...");
+        else if (rarityName.isEmpty() || rarityName == u"None")
+            rarityText = tr("Sem raridade");
+        else
+            rarityText = rarityName;
+        rarityText = option.fontMetrics.elidedText(rarityText, Qt::ElideRight, rarityRoom);
+        painter->setFont(option.font);
+        painter->setPen(palette.text().color());
+        painter->drawText(QRect(x, footer.top(), rarityRoom, footer.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                          rarityText);
+    }
 
     // Contador: [-] quantidade [+]
-    const CounterRects counter = counterRects(option.rect);
     auto drawButton = [&](const QRect &rect, bool plus, bool enabled) {
         painter->setPen(QPen(palette.mid().color(), 1.0));
         painter->setBrush(enabled ? palette.button() : palette.window());

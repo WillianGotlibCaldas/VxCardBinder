@@ -65,6 +65,41 @@ private slots:
         QCOMPARE(PocketDatabaseClient::rarityName(QStringLiteral("SSR")), QStringLiteral("Two Shiny"));
     }
 
+    void officialCountFromRarities()
+    {
+        // Número impresso ("001/226"): maior número entre as cartas de losango;
+        // as secretas (estrela, coroa, brilhante) vêm depois dele
+        auto card = [](const QString &setId, int number, const QString &rarity) {
+            vx::domain::Card c;
+            c.setId = setId;
+            c.localId = QString::number(number).rightJustified(3, u'0');
+            c.rarity = rarity;
+            return c;
+        };
+        QList<vx::domain::CardSet> sets(4);
+        sets[0].id = QStringLiteral("A1");
+        sets[1].id = QStringLiteral("P-A");
+        sets[2].id = QStringLiteral("SP1");
+        sets[3].id = QStringLiteral("B1");
+        sets[3].officialCount = 99; // valor antigo é recalculado
+        const QList<vx::domain::Card> cards = {
+            card(QStringLiteral("A1"), 1, QStringLiteral("One Diamond")),
+            card(QStringLiteral("A1"), 226, QStringLiteral("Two Diamond")),
+            card(QStringLiteral("A1"), 227, QStringLiteral("One Star")),
+            card(QStringLiteral("A1"), 286, QStringLiteral("Crown")),
+            card(QStringLiteral("P-A"), 5, QStringLiteral("One Diamond")), // promo: sem total
+            card(QStringLiteral("SP1"), 1, QStringLiteral("One Star")),     // sem losango: sem total
+            card(QStringLiteral("B1"), 226, QStringLiteral("Four Diamond")),
+            card(QStringLiteral("B1"), 300, QStringLiteral("One Shiny")),
+        };
+
+        PocketDatabaseClient::applyOfficialCounts(sets, cards);
+        QCOMPARE(sets.at(0).officialCount, 226);
+        QCOMPARE(sets.at(1).officialCount, 0);
+        QCOMPARE(sets.at(2).officialCount, 0);
+        QCOMPARE(sets.at(3).officialCount, 226);
+    }
+
     void invalidJson()
     {
         QString error;
