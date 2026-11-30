@@ -198,6 +198,36 @@ private slots:
         QVERIFY(repo.loadDisplaySets().isEmpty());
     }
 
+    void displaySetsNewestFirst()
+    {
+        storage::CatalogRepository repo(m_db.connection());
+        repo.setLanguagePriority({QStringLiteral("pt")});
+        auto make = [](const QString &id, const QString &serie, const QString &date) {
+            domain::CardSet set = makeSet(QStringLiteral("pt"), id, 1);
+            set.serieId = serie;
+            set.serieName = serie;
+            set.releaseDate = date;
+            return set;
+        };
+        const QList<domain::CardSet> sets = {make(QStringLiteral("A1"), QStringLiteral("A"), QStringLiteral("2020-01-10")),
+                                             make(QStringLiteral("A2"), QStringLiteral("A"), QStringLiteral("2021-05-10")),
+                                             make(QStringLiteral("B1"), QStringLiteral("B"), QStringLiteral("2021-03-10")),
+                                             make(QStringLiteral("B2"), QStringLiteral("B"), QStringLiteral("2024-08-10"))};
+        QVERIFY(repo.upsertSets(sets));
+        for (const domain::CardSet &set : sets)
+            QVERIFY(repo.saveSetCards(set, makeCards(set, 1)));
+
+        QStringList order;
+        for (const domain::CardSet &set : repo.loadDisplaySets())
+            order << set.id;
+        // Só a data conta: as séries se intercalam
+        QCOMPARE(order, (QStringList{QStringLiteral("B2"), QStringLiteral("A2"),
+                                     QStringLiteral("B1"), QStringLiteral("A1")}));
+
+        // A grade continua na ordem de lançamento dentro da coleção
+        QCOMPARE(repo.loadCatalog().first().card.setId, QStringLiteral("A1"));
+    }
+
     void rarityUpdatesSurviveResync()
     {
         storage::CatalogRepository repo(m_db.connection());

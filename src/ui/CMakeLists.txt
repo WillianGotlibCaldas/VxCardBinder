@@ -7,6 +7,8 @@ add_library(vx_ui STATIC
     card_list_model.cpp
     image_cache.h
     image_cache.cpp
+    rarity_symbol.h
+    rarity_symbol.cpp
 )
 target_include_directories(vx_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(vx_ui PUBLIC vx_domain vx_services Qt6::Widgets)
