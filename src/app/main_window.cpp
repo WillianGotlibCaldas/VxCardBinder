@@ -15,6 +15,7 @@
 
 #include <QAbstractButton>
 #include <QButtonGroup>
+#include <QCloseEvent>
 #include <QDate>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -186,7 +187,8 @@ void MainWindow::showStatus(const QString &message)
 
 void MainWindow::showMainMenu()
 {
-    leaveDeckEditor();
+    if (!leaveDeckEditor())
+        return;
     m_pages->setCurrentWidget(m_mainMenu);
     updateNavigation();
 }
@@ -253,7 +255,8 @@ void MainWindow::updateSetVisibility()
 
 void MainWindow::showDeck()
 {
-    leaveDeckEditor();
+    if (!leaveDeckEditor())
+        return;
     m_deckListPage->reload();
     m_pages->setCurrentWidget(m_deckListPage);
     updateNavigation();
@@ -266,15 +269,26 @@ void MainWindow::openDeck(qint64 deckId, bool created)
     updateNavigation();
 }
 
-void MainWindow::leaveDeckEditor()
+bool MainWindow::leaveDeckEditor()
 {
     if (m_deckEditorPage && m_pages->currentWidget() == m_deckEditorPage)
-        m_deckEditorPage->saveNow();
+        return m_deckEditorPage->confirmLeave();
+    return true;
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+    if (!leaveDeckEditor()) {
+        event->ignore();
+        return;
+    }
+    QMainWindow::closeEvent(event);
 }
 
 void MainWindow::showSources()
 {
-    leaveDeckEditor();
+    if (!leaveDeckEditor())
+        return;
     m_sourcesPage->refresh(); // números do momento
     m_pages->setCurrentWidget(m_sourcesPage);
     updateNavigation();
