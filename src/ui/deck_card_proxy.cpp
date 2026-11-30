@@ -57,7 +57,15 @@ void DeckCardProxy::onContentsChanged()
         invalidate();
         return;
     }
-    // Coleção: as linhas são as mesmas; só a quantidade disponível muda
+    // Coleção: formato do deck mudou com "só do formato" ligado: refiltra
+    if (m_contents->format() != m_filteredFormat) {
+        m_filteredFormat = m_contents->format();
+        if (m_onlyFormat) {
+            beginFilterChange();
+            endFilterChange(Direction::Rows);
+        }
+    }
+    // As linhas são as mesmas; só a quantidade disponível muda
     if (rowCount() > 0)
         emit dataChanged(index(0, 0), index(rowCount() - 1, 0), {CardListModel::QuantityRole});
 }
@@ -97,16 +105,33 @@ bool DeckCardProxy::matchesKind(const domain::DeckCardType &type) const
         return true;
     case KindFilter::Pokemon:
         return type.kind == domain::DeckCardKind::Pokemon;
+    case KindFilter::BasicPokemon:
+        return type.isBasicPokemon();
     case KindFilter::Trainer:
         return type.kind == domain::DeckCardKind::Trainer;
+    case KindFilter::Supporter:
+        return type.trainer == domain::TrainerKind::Supporter;
+    case KindFilter::Item:
+        return type.kind == domain::DeckCardKind::Trainer && type.trainer == domain::TrainerKind::Item;
+    case KindFilter::Tool:
+        return type.trainer == domain::TrainerKind::Tool;
     case KindFilter::Stadium:
-        return type.stadium;
+        return type.isStadium();
     case KindFilter::Energy:
         return type.kind == domain::DeckCardKind::Energy;
     case KindFilter::AceSpec:
         return type.aceSpec;
     }
     return true;
+}
+
+void DeckCardProxy::setOnlyDeckFormat(bool only)
+{
+    if (only == m_onlyFormat)
+        return;
+    beginFilterChange();
+    m_onlyFormat = only;
+    endFilterChange(Direction::Rows);
 }
 
 int DeckCardProxy::available(const QModelIndex &index) const
@@ -153,7 +178,10 @@ bool DeckCardProxy::filterAcceptsRow(int sourceRow, const QModelIndex &sourcePar
     if (!m_search.isEmpty()
         && !index.data(Qt::DisplayRole).toString().contains(m_search, Qt::CaseInsensitive))
         return false;
-    return m_kind == KindFilter::All || matchesKind(m_contents->cardType(cardIdOf(index)));
+    const domain::DeckCardType type = m_contents->cardType(cardIdOf(index));
+    if (m_onlyFormat && type.legality(m_contents->format()) == domain::Legality::NotLegal)
+        return false;
+    return m_kind == KindFilter::All || matchesKind(type);
 }
 
 bool DeckCardProxy::lessThan(const QModelIndex &left, const QModelIndex &right) const

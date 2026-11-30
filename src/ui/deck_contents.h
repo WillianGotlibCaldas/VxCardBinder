@@ -29,7 +29,12 @@ public:
     int copiesOfName(const QString &name) const;
     // Posição em que a carta entrou no deck (ordem da grade); -1 fora dele
     int position(const QString &cardId, int variant) const;
+    // Contagem do deck; "fora do formato" segue format()
     domain::DeckStats stats() const;
+
+    // Formato do deck (Padrão por padrão)
+    void setFormat(domain::DeckFormat format);
+    domain::DeckFormat format() const { return m_format; }
 
     // `available`: cópias da coleção ainda fora do deck; < 0 = sem limite
     domain::DeckAddCheck checkAdd(const QString &cardId, const QString &name, int available) const;
@@ -46,6 +51,7 @@ signals:
 
 private:
     domain::DeckCardTypes m_types;
+    domain::DeckFormat m_format = domain::DeckFormat::Standard;
     domain::DeckQuantities m_cards;
     QStringList m_order;
     QHash<QString, QString> m_names; // ownedKey -> nome

@@ -23,7 +23,7 @@ public:
     enum class Mode { Deck, Collection };
 
     // Filtro por tipo da grade da coleção
-    enum class KindFilter { All, Pokemon, Trainer, Stadium, Energy, AceSpec };
+    enum class KindFilter { All, Pokemon, BasicPokemon, Trainer, Supporter, Item, Tool, Stadium, Energy, AceSpec };
 
     DeckCardProxy(Mode mode, DeckContents *contents, QObject *parent = nullptr);
 
@@ -33,6 +33,8 @@ public:
     // Coleção: parte do nome (sem diferenciar maiúsculas)
     void setSearchText(const QString &text);
     void setKindFilter(KindFilter filter);
+    // Coleção: esconde as cartas que a fonte diz não valerem no formato do deck
+    void setOnlyDeckFormat(bool only);
 
     // Cópias da coleção ainda fora do deck (linha desta grade ou do catálogo);
     // < 0 = sem limite (mostrando todas as cartas)
@@ -58,6 +60,8 @@ private:
     bool m_showAll = false;
     QString m_search;
     KindFilter m_kind = KindFilter::All;
+    bool m_onlyFormat = false;
+    domain::DeckFormat m_filteredFormat = domain::DeckFormat::Standard;
 };
 
 } // namespace vx::ui
