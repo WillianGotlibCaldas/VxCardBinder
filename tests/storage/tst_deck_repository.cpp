@@ -1,0 +1,236 @@
+#include "domain/catalog.h"
+#include "domain/deck.h"
+#include "storage/catalog_repository.h"
+#include "storage/database.h"
+#include "storage/deck_repository.h"
+#include "ui/deck_contents.h"
+
+#include <QDebug>
+#include <QSqlError>
+#include <QSqlQuery>
+#include <QTest>
+
+using namespace vx;
+
+class TestDeckRepository : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void init()
+    {
+        QString error;
+        QVERIFY2(m_db.open(QStringLiteral(":memory:"), &error), qPrintable(error));
+    }
+
+    void cleanup() { m_db.close(); }
+
+    // --- domínio -------------------------------------------------------
+
+    void classifiesInPortugueseAndEnglish()
+    {
+        using domain::DeckCardKind;
+        QCOMPARE(domain::classifyDeckCard(QStringLiteral("Pokémon"), {}, {}, QStringLiteral("Comum")).kind,
+                 DeckCardKind::Pokemon);
+        QCOMPARE(domain::classifyDeckCard(QStringLiteral("Pokemon"), {}, {}, {}).kind, DeckCardKind::Pokemon);
+
+        const domain::DeckCardType stadium =
+            domain::classifyDeckCard(QStringLiteral("Treinador"), QStringLiteral("Estádio"), {}, {});
+        QCOMPARE(stadium.kind, DeckCardKind::Trainer);
+        QVERIFY(stadium.stadium);
+        QVERIFY(domain::classifyDeckCard(QStringLiteral("Trainer"), QStringLiteral("Stadium"), {}, {}).stadium);
+        QVERIFY(!domain::classifyDeckCard(QStringLiteral("Trainer"), QStringLiteral("Item"), {}, {}).stadium);
+
+        QVERIFY(domain::classifyDeckCard(QStringLiteral("Treinador"), QStringLiteral("Item"), {},
+                                         QStringLiteral("ACE SPEC Raro"))
+                    .aceSpec);
+        QVERIFY(domain::classifyDeckCard(QStringLiteral("Energy"), {}, QStringLiteral("Special"),
+                                         QStringLiteral("ACE SPEC Rare"))
+                    .aceSpec);
+
+        const domain::DeckCardType basic =
+            domain::classifyDeckCard(QStringLiteral("Energia"), {}, QStringLiteral("Normal"), {});
+        QCOMPARE(basic.kind, DeckCardKind::Energy);
+        QVERIFY(basic.basicEnergy);
+        QVERIFY(!domain::classifyDeckCard(QStringLiteral("Energia"), {}, QStringLiteral("Especial"), {})
+                     .basicEnergy);
+
+        QCOMPARE(domain::classifyDeckCard({}, {}, {}, {}).kind, DeckCardKind::Unknown);
+    }
+
+    void statsCountDetailsInsideGroups()
+    {
+        domain::DeckStats stats;
+        const domain::DeckCardType pokemon{domain::DeckCardKind::Pokemon};
+        const domain::DeckCardType stadium{domain::DeckCardKind::Trainer, true};
+        const domain::DeckCardType aceSpec{domain::DeckCardKind::Trainer, false, true};
+        const domain::DeckCardType energy{domain::DeckCardKind::Energy, false, false, true};
+        stats.add(pokemon, 12);
+        stats.add(stadium, 2);
+        stats.add(aceSpec, 1);
+        stats.add(energy, 10);
+        stats.add({}, 1);
+        QCOMPARE(stats.total, 26);
+        QCOMPARE(stats.pokemon, 12);
+        QCOMPARE(stats.trainers, 3);
+        QCOMPARE(stats.stadiums, 2);
+        QCOMPARE(stats.aceSpecs, 1);
+        QCOMPARE(stats.energies, 10);
+        QCOMPARE(stats.unknown, 1);
+    }
+
+    void addRules()
+    {
+        using domain::DeckAddCheck;
+        const domain::DeckCardType pokemon{domain::DeckCardKind::Pokemon};
+        const domain::DeckCardType basicEnergy{domain::DeckCardKind::Energy, false, false, true};
+        const domain::DeckCardType aceSpec{domain::DeckCardKind::Trainer, false, true};
+
+        domain::DeckStats stats;
+        QCOMPARE(domain::checkDeckAdd(stats, pokemon, 3, -1), DeckAddCheck::Ok);
+        QCOMPARE(domain::checkDeckAdd(stats, pokemon, 4, -1), DeckAddCheck::CopyLimit);
+        QCOMPARE(domain::checkDeckAdd(stats, basicEnergy, 20, -1), DeckAddCheck::Ok);
+        QCOMPARE(domain::checkDeckAdd(stats, pokemon, 0, 0), DeckAddCheck::NoCopiesLeft);
+        QCOMPARE(domain::checkDeckAdd(stats, pokemon, 0, 1), DeckAddCheck::Ok);
+
+        stats.add(aceSpec, 1);
+        QCOMPARE(domain::checkDeckAdd(stats, aceSpec, 0, -1), DeckAddCheck::AceSpecLimit);
+
+        stats.add(basicEnergy, domain::kDeckSize - 1);
+        QCOMPARE(domain::checkDeckAdd(stats, basicEnergy, 0, -1), DeckAddCheck::DeckFull);
+    }
+
+    // --- DeckContents (estado do editor) --------------------------------
+
+    void contentsLimitCopiesByNameAcrossVariants()
+    {
+        ui::DeckContents contents;
+        contents.setCardTypes({{QStringLiteral("a-1"), {domain::DeckCardKind::Pokemon}},
+                               {QStringLiteral("b-7"), {domain::DeckCardKind::Pokemon}}});
+        const QString name = QStringLiteral("Pikachu");
+        // Duas impressões diferentes do mesmo Pokémon, em acabamentos diferentes
+        QCOMPARE(contents.add(QStringLiteral("a-1"), domain::VariantNormal, name, -1), domain::DeckAddCheck::Ok);
+        QCOMPARE(contents.add(QStringLiteral("a-1"), domain::VariantHolo, name, -1), domain::DeckAddCheck::Ok);
+        QCOMPARE(contents.add(QStringLiteral("b-7"), domain::VariantNormal, name, -1), domain::DeckAddCheck::Ok);
+        QCOMPARE(contents.add(QStringLiteral("b-7"), domain::VariantNormal, QStringLiteral("pikachu"), -1),
+                 domain::DeckAddCheck::Ok);
+        QCOMPARE(contents.add(QStringLiteral("b-7"), domain::VariantNormal, name, -1),
+                 domain::DeckAddCheck::CopyLimit);
+        QCOMPARE(contents.stats().pokemon, 4);
+        QCOMPARE(contents.quantity(QStringLiteral("b-7"), domain::VariantNormal), 2);
+
+        QVERIFY(contents.remove(QStringLiteral("a-1"), domain::VariantHolo));
+        QCOMPARE(contents.quantity(QStringLiteral("a-1"), domain::VariantHolo), 0);
+        QCOMPARE(contents.position(QStringLiteral("b-7"), domain::VariantNormal), 1);
+        QVERIFY(!contents.remove(QStringLiteral("a-1"), domain::VariantHolo));
+    }
+
+    // --- repositório ----------------------------------------------------
+
+    void createListRenameDelete()
+    {
+        storage::DeckRepository repo(m_db.connection());
+        QVERIFY(repo.listDecks().isEmpty());
+
+        const qint64 first = repo.createDeck(QStringLiteral("Dragapult"));
+        QVERIFY2(first > 0, qPrintable(repo.lastError()));
+        const qint64 second = repo.createDeck(QStringLiteral("Gardevoir"));
+        QVERIFY(second > first);
+
+        QList<domain::DeckSummary> decks = repo.listDecks();
+        QCOMPARE(decks.size(), 2);
+        QCOMPARE(decks.first().id, second); // mais recente primeiro
+        QCOMPARE(decks.first().cardCount, 0);
+
+        QVERIFY(repo.renameDeck(first, QStringLiteral("Dragapult ex")));
+        QVERIFY(repo.deleteDeck(second));
+        decks = repo.listDecks();
+        QCOMPARE(decks.size(), 1);
+        QCOMPARE(decks.first().name, QStringLiteral("Dragapult ex"));
+    }
+
+    void saveAndLoadCardsKeepsOrderAndCover()
+    {
+        storage::DeckRepository repo(m_db.connection());
+        const qint64 deck = repo.createDeck(QStringLiteral("Teste"));
+
+        const QString energy = domain::ownedKey(QStringLiteral("sve-1"), domain::VariantNormal);
+        const QString pikachu = domain::ownedKey(QStringLiteral("sv8-57"), domain::VariantHolo);
+        const domain::DeckQuantities cards{{energy, 10}, {pikachu, 3}};
+        QVERIFY2(repo.saveCards(deck, cards, {pikachu, energy}), qPrintable(repo.lastError()));
+
+        QStringList order;
+        QCOMPARE(repo.loadCards(deck, &order), cards);
+        QCOMPARE(order, (QStringList{pikachu, energy}));
+
+        const domain::DeckSummary summary = repo.listDecks().first();
+        QCOMPARE(summary.cardCount, 13);
+        QCOMPARE(summary.coverCardId, QStringLiteral("sv8-57"));
+
+        // Salvar de novo substitui tudo; deck vazio fica sem capa
+        QVERIFY(repo.saveCards(deck, {}, {}));
+        QVERIFY(repo.loadCards(deck).isEmpty());
+        QVERIFY(repo.listDecks().first().coverCardId.isEmpty());
+
+        // Excluir o deck apaga as cartas dele
+        QVERIFY(repo.saveCards(deck, cards, {}));
+        QVERIFY(repo.deleteDeck(deck));
+        QSqlQuery count(m_db.connection());
+        QVERIFY(count.exec(QStringLiteral("SELECT COUNT(*) FROM deck_cards")) && count.next());
+        QCOMPARE(count.value(0).toInt(), 0);
+    }
+
+    void cardTypesMergeLanguages()
+    {
+        storage::CatalogRepository catalog(m_db.connection());
+        domain::CardSet set;
+        set.language = QStringLiteral("pt");
+        set.id = QStringLiteral("sv1");
+        set.name = QStringLiteral("Escarlate e Violeta");
+        QVERIFY2(catalog.upsertSets({set}), qPrintable(catalog.lastError()));
+        set.language = QStringLiteral("en");
+        QVERIFY2(catalog.upsertSets({set}), qPrintable(catalog.lastError()));
+
+        auto insert = [this](const QString &language, const QString &id, const QString &category,
+                             const QString &rarity, const QString &json) {
+            QSqlQuery query(m_db.connection());
+            query.prepare(QStringLiteral(
+                "INSERT INTO cards (language, id, set_id, local_id, name, category, rarity, source_json)"
+                " VALUES (?, ?, 'sv1', '1', 'x', ?, ?, ?)"));
+            query.addBindValue(language);
+            query.addBindValue(id);
+            query.addBindValue(category.isEmpty() ? QVariant() : QVariant(category));
+            query.addBindValue(rarity);
+            query.addBindValue(json.isEmpty() ? QVariant() : QVariant(json));
+            const bool ok = query.exec();
+            if (!ok)
+                qWarning() << query.lastError().text();
+            return ok;
+        };
+        QVERIFY(insert(QStringLiteral("pt"), QStringLiteral("sv1-1"), QStringLiteral("Pokémon"), {}, {}));
+        QVERIFY(insert(QStringLiteral("pt"), QStringLiteral("sv1-2"), QStringLiteral("Treinador"), {},
+                       QStringLiteral("{\"trainerType\":\"Estádio\"}")));
+        QVERIFY(insert(QStringLiteral("en"), QStringLiteral("sv1-3"), QStringLiteral("Trainer"),
+                       QStringLiteral("ACE SPEC Rare"), QStringLiteral("{\"trainerType\":\"Item\"}")));
+        QVERIFY(insert(QStringLiteral("pt"), QStringLiteral("sv1-4"), QStringLiteral("Energia"), {},
+                       QStringLiteral("{\"energyType\":\"Normal\"}")));
+        // Sem categoria em pt, com categoria em en: vale a de en
+        QVERIFY(insert(QStringLiteral("pt"), QStringLiteral("sv1-5"), {}, {}, {}));
+        QVERIFY(insert(QStringLiteral("en"), QStringLiteral("sv1-5"), QStringLiteral("Pokemon"), {}, {}));
+
+        storage::DeckRepository repo(m_db.connection());
+        const domain::DeckCardTypes types = repo.loadCardTypes();
+        QVERIFY2(repo.lastError().isEmpty(), qPrintable(repo.lastError()));
+        QCOMPARE(types.value(QStringLiteral("sv1-1")).kind, domain::DeckCardKind::Pokemon);
+        QVERIFY(types.value(QStringLiteral("sv1-2")).stadium);
+        QVERIFY(types.value(QStringLiteral("sv1-3")).aceSpec);
+        QVERIFY(types.value(QStringLiteral("sv1-4")).basicEnergy);
+        QCOMPARE(types.value(QStringLiteral("sv1-5")).kind, domain::DeckCardKind::Pokemon);
+    }
+
+private:
+    storage::Database m_db{QStringLiteral("tst_deck_repository")};
+};
+
+QTEST_GUILESS_MAIN(TestDeckRepository)
+#include "tst_deck_repository.moc"

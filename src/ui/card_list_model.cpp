@@ -98,6 +98,20 @@ int CardListModel::quantity(const Row &row) const
     return m_quantities.value(domain::ownedKey(m_entries.at(row.entry).card.id, row.variant));
 }
 
+QModelIndex CardListModel::indexOfCard(const QString &cardId, int variant) const
+{
+    const auto entry = m_entryById.constFind(cardId);
+    if (entry == m_entryById.cend())
+        return {};
+    const int first = m_firstRow.at(*entry);
+    const int last = m_firstRow.at(*entry + 1) - 1;
+    for (int row = first; row <= last; ++row) {
+        if (m_rows.at(row).variant == variant)
+            return index(row);
+    }
+    return last >= first ? index(first) : QModelIndex();
+}
+
 void CardListModel::setEntries(QList<domain::CatalogEntry> entries)
 {
     beginResetModel();

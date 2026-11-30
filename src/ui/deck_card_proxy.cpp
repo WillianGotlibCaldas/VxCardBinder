@@ -1,0 +1,174 @@
+#include "ui/deck_card_proxy.h"
+
+#include "ui/card_list_model.h"
+#include "ui/deck_contents.h"
+
+#include <algorithm>
+
+namespace vx::ui {
+
+namespace {
+
+// Ordem dos grupos no deck, como no jogo: Pokémon, Treinadores, Energias
+int kindRank(domain::DeckCardKind kind)
+{
+    switch (kind) {
+    case domain::DeckCardKind::Pokemon:
+        return 0;
+    case domain::DeckCardKind::Trainer:
+        return 1;
+    case domain::DeckCardKind::Energy:
+        return 2;
+    case domain::DeckCardKind::Unknown:
+        break;
+    }
+    return 3;
+}
+
+QString cardIdOf(const QModelIndex &index)
+{
+    return index.data(CardListModel::CardIdRole).toString();
+}
+
+int variantOf(const QModelIndex &index)
+{
+    return index.data(CardListModel::VariantRole).toInt();
+}
+
+} // namespace
+
+DeckCardProxy::DeckCardProxy(Mode mode, DeckContents *contents, QObject *parent)
+    : QSortFilterProxyModel(parent)
+    , m_mode(mode)
+    , m_contents(contents)
+{
+    // Refiltra quando a coleção muda (posse decide o que aparece embaixo)
+    setFilterRole(CardListModel::QuantityRole);
+    setDynamicSortFilter(true);
+    connect(m_contents, &DeckContents::changed, this, &DeckCardProxy::onContentsChanged);
+    if (m_mode == Mode::Deck)
+        sort(0);
+}
+
+void DeckCardProxy::onContentsChanged()
+{
+    if (m_mode == Mode::Deck) {
+        // Cartas entram e saem do deck: refiltra e reordena
+        invalidate();
+        return;
+    }
+    // Coleção: as linhas são as mesmas; só a quantidade disponível muda
+    if (rowCount() > 0)
+        emit dataChanged(index(0, 0), index(rowCount() - 1, 0), {CardListModel::QuantityRole});
+}
+
+void DeckCardProxy::setShowAllCards(bool showAll)
+{
+    if (showAll == m_showAll)
+        return;
+    beginFilterChange();
+    m_showAll = showAll;
+    endFilterChange(Direction::Rows);
+}
+
+void DeckCardProxy::setSearchText(const QString &text)
+{
+    const QString trimmed = text.trimmed();
+    if (trimmed == m_search)
+        return;
+    beginFilterChange();
+    m_search = trimmed;
+    endFilterChange(Direction::Rows);
+}
+
+void DeckCardProxy::setKindFilter(KindFilter filter)
+{
+    if (filter == m_kind)
+        return;
+    beginFilterChange();
+    m_kind = filter;
+    endFilterChange(Direction::Rows);
+}
+
+bool DeckCardProxy::matchesKind(const domain::DeckCardType &type) const
+{
+    switch (m_kind) {
+    case KindFilter::All:
+        return true;
+    case KindFilter::Pokemon:
+        return type.kind == domain::DeckCardKind::Pokemon;
+    case KindFilter::Trainer:
+        return type.kind == domain::DeckCardKind::Trainer;
+    case KindFilter::Stadium:
+        return type.stadium;
+    case KindFilter::Energy:
+        return type.kind == domain::DeckCardKind::Energy;
+    case KindFilter::AceSpec:
+        return type.aceSpec;
+    }
+    return true;
+}
+
+int DeckCardProxy::available(const QModelIndex &index) const
+{
+    if (m_showAll)
+        return -1;
+    // Quantidade que o usuário tem, direto do catálogo (sem a troca desta grade)
+    const QModelIndex source = index.model() == this ? mapToSource(index) : index;
+    const int owned = source.data(CardListModel::QuantityRole).toInt();
+    const int inDeck = m_contents->quantity(cardIdOf(source), variantOf(source));
+    return std::max(owned - inDeck, 0);
+}
+
+QVariant DeckCardProxy::data(const QModelIndex &index, int role) const
+{
+    if (role == CardListModel::QuantityRole && index.isValid()) {
+        const QModelIndex source = mapToSource(index);
+        if (m_mode == Mode::Deck)
+            return m_contents->quantity(cardIdOf(source), variantOf(source));
+        const int owned = source.data(CardListModel::QuantityRole).toInt();
+        return std::max(owned - m_contents->quantity(cardIdOf(source), variantOf(source)), 0);
+    }
+    return QSortFilterProxyModel::data(index, role);
+}
+
+bool DeckCardProxy::setData(const QModelIndex &index, const QVariant &value, int role)
+{
+    if (role != CardListModel::QuantityRole || !index.isValid())
+        return false;
+    const int delta = value.toInt() - data(index, role).toInt();
+    if (delta != 0)
+        emit stepRequested(index, delta > 0 ? 1 : -1);
+    return false;
+}
+
+bool DeckCardProxy::filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const
+{
+    const QModelIndex index = sourceModel()->index(sourceRow, 0, sourceParent);
+    if (m_mode == Mode::Deck)
+        return m_contents->quantity(cardIdOf(index), variantOf(index)) > 0;
+
+    if (!m_showAll && index.data(CardListModel::QuantityRole).toInt() <= 0)
+        return false;
+    if (!m_search.isEmpty()
+        && !index.data(Qt::DisplayRole).toString().contains(m_search, Qt::CaseInsensitive))
+        return false;
+    return m_kind == KindFilter::All || matchesKind(m_contents->cardType(cardIdOf(index)));
+}
+
+bool DeckCardProxy::lessThan(const QModelIndex &left, const QModelIndex &right) const
+{
+    if (m_mode != Mode::Deck)
+        return left.row() < right.row();
+    const int leftRank = kindRank(m_contents->cardType(cardIdOf(left)).kind);
+    const int rightRank = kindRank(m_contents->cardType(cardIdOf(right)).kind);
+    if (leftRank != rightRank)
+        return leftRank < rightRank;
+    const int leftPosition = m_contents->position(cardIdOf(left), variantOf(left));
+    const int rightPosition = m_contents->position(cardIdOf(right), variantOf(right));
+    if (leftPosition != rightPosition)
+        return leftPosition < rightPosition;
+    return left.row() < right.row();
+}
+
+} // namespace vx::ui

@@ -54,6 +54,10 @@ public:
     // Número de cartas (sem contar acabamentos).
     int cardCount() const { return static_cast<int>(m_entries.size()); }
 
+    // Linha da carta com esse acabamento; se ele não existir na carta, a
+    // primeira linha dela. Inválido se a carta não estiver no catálogo.
+    QModelIndex indexOfCard(const QString &cardId, int variant) const;
+
     // "001/226"; sem total oficial (promo), só "001".
     static QString formatNumber(const QString &localId, int officialCount);
 

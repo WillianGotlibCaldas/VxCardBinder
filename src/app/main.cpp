@@ -15,6 +15,7 @@
 #include "storage/catalog_repository.h"
 #include "storage/collection_repository.h"
 #include "storage/database.h"
+#include "storage/deck_repository.h"
 #include "storage/image_repository.h"
 #include "ui/card_list_model.h"
 #include "ui/image_cache.h"
@@ -61,6 +62,8 @@ int main(int argc, char *argv[])
     vx::storage::ImageRepository imageRepository(database.connection());
     // Coleção do usuário: quantas cópias tem de cada carta e acabamento
     vx::storage::CollectionRepository collection(database.connection());
+    // Decks do usuário, montados com as cartas da coleção
+    vx::storage::DeckRepository decks(database.connection());
 
     vx::catalog_sources::TcgdexClient tcgdex(&network);
     vx::services::CatalogSyncService sync(&tcgdex, &repository, tcgdexLanguages);
@@ -82,7 +85,7 @@ int main(int argc, char *argv[])
     vx::catalog_sources::PokemonTcgDataClient pokemonTcg(&network);
     vx::services::PokemonTcgImageService pokemonTcgImages(&pokemonTcg, &repository);
 
-    MainWindow window(&repository, &collection, &sync, &images, &imageRepository);
+    MainWindow window(&repository, &collection, &decks, &sync, &images, &imageRepository);
     QObject::connect(&pocketImport, &vx::services::PocketDatabaseImportService::catalogChanged,
                      &window, &MainWindow::reloadCatalog);
     QObject::connect(&pocketImport, &vx::services::PocketDatabaseImportService::statusChanged,
