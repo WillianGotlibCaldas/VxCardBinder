@@ -177,7 +177,10 @@ void CardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, 
     }
 
     // Contador: [-] quantidade [+]
-    paintCounter(painter, palette, option.font, counter, quantity);
+    if (m_readOnly)
+        paintQuantity(painter, palette, option.font, counter, quantity);
+    else
+        paintCounter(painter, palette, option.font, counter, quantity);
 
     painter->restore();
 }
@@ -186,7 +189,8 @@ bool CardDelegate::editorEvent(QEvent *event, QAbstractItemModel *model, const Q
                                const QModelIndex &index)
 {
     // Clique nos botões do contador (o duplo clique conta como dois cliques)
-    if (event->type() != QEvent::MouseButtonPress && event->type() != QEvent::MouseButtonDblClick)
+    // Somente leitura: nada muda a quantidade
+    if (m_readOnly || (event->type() != QEvent::MouseButtonPress && event->type() != QEvent::MouseButtonDblClick))
         return QStyledItemDelegate::editorEvent(event, model, option, index);
     const auto *mouse = static_cast<QMouseEvent *>(event);
     if (mouse->button() != Qt::LeftButton)

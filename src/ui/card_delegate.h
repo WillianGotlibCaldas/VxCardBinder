@@ -27,8 +27,14 @@ public:
 
     static QSize cellSize();
 
+    // Somente leitura: mostra a quantidade sem os botões [-] [+] e ignora
+    // cliques no contador ("Minha coleção")
+    void setReadOnly(bool readOnly) { m_readOnly = readOnly; }
+    bool isReadOnly() const { return m_readOnly; }
+
 private:
     ImageCache *m_images;
+    bool m_readOnly = false;
 };
 
 } // namespace vx::ui

@@ -258,7 +258,10 @@ void CardRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
     drawElided(painter, metrics, c.language, index.data(CardListModel::LanguageRole).toString().toUpper(),
                Qt::AlignHCenter);
 
-    paintCounter(painter, palette, option.font, counterRectsAt(c.quantity.left(), c.quantity), quantity);
+    if (m_readOnly)
+        paintQuantity(painter, palette, option.font, counterRectsAt(c.quantity.left(), c.quantity), quantity);
+    else
+        paintCounter(painter, palette, option.font, counterRectsAt(c.quantity.left(), c.quantity), quantity);
 
     painter->restore();
 }
@@ -266,8 +269,9 @@ void CardRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
 bool CardRowDelegate::editorEvent(QEvent *event, QAbstractItemModel *model, const QStyleOptionViewItem &option,
                                   const QModelIndex &index)
 {
-    // Clique nos botões do contador (o duplo clique conta como dois cliques)
-    if (event->type() != QEvent::MouseButtonPress && event->type() != QEvent::MouseButtonDblClick)
+    // Clique nos botões do contador (o duplo clique conta como dois cliques).
+    // Somente leitura: nada muda a quantidade
+    if (m_readOnly || (event->type() != QEvent::MouseButtonPress && event->type() != QEvent::MouseButtonDblClick))
         return QStyledItemDelegate::editorEvent(event, model, option, index);
     const auto *mouse = static_cast<QMouseEvent *>(event);
     if (mouse->button() != Qt::LeftButton)

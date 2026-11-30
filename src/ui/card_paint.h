@@ -28,6 +28,10 @@ struct CounterRects
 CounterRects counterRectsAt(int left, const QRect &row);
 void paintCounter(QPainter *painter, const QPalette &palette, const QFont &font, const CounterRects &rects,
                   int quantity);
+// Só a quantidade ("x2"), sem botões: coleção em modo de leitura. Ocupa o
+// mesmo espaço do contador.
+void paintQuantity(QPainter *painter, const QPalette &palette, const QFont &font, const CounterRects &rects,
+                   int quantity);
 
 // Largura da TAG do acabamento ("B", "F", "RF"); 0 sem TAG
 int variantTagWidth(const QFont &font, const QString &tag);

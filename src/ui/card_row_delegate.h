@@ -65,6 +65,11 @@ public:
 
     CardPreviewPopup *preview() const { return m_preview; }
 
+    // Somente leitura: mostra a quantidade sem os botões [-] [+] e ignora
+    // cliques no contador ("Minha coleção")
+    void setReadOnly(bool readOnly) { m_readOnly = readOnly; }
+    bool isReadOnly() const { return m_readOnly; }
+
     static constexpr int kRowHeight = 36;
     static constexpr int kMinimumWidth = 720;
 
@@ -85,6 +90,7 @@ public:
 private:
     ImageCache *m_images;
     QPointer<CardPreviewPopup> m_preview; // criado no primeiro tooltip, filho da lista
+    bool m_readOnly = false;
 };
 
 // Títulos das colunas acima da lista, alinhados com CardRowDelegate::columns

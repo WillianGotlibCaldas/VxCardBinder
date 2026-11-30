@@ -96,6 +96,38 @@ private slots:
         if (!snapshot.isEmpty())
             QVERIFY(window.grab().save(snapshot));
     }
+
+    void readOnlyIgnoresCounterClicks()
+    {
+        // "Minha coleção": cliques onde ficariam [-] e [+] não mudam nada
+        CardListModel model;
+        model.setEntries({makeEntry(QStringLiteral("X1-001"), QStringLiteral("Sprigatito"), QStringLiteral("Common"),
+                                    vx::domain::VariantNormal)});
+        model.setData(model.index(0), 2, CardListModel::QuantityRole);
+
+        QListView view;
+        view.setViewMode(QListView::ListMode);
+        view.setResizeMode(QListView::Adjust);
+        auto *delegate = new CardRowDelegate(nullptr, &view);
+        delegate->setReadOnly(true);
+        QVERIFY(delegate->isReadOnly());
+        view.setItemDelegate(delegate);
+        view.setModel(&model);
+        view.resize(1100, 200);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+        const QModelIndex first = model.index(0);
+        const QRect quantity = CardRowDelegate::columns(view.visualRect(first)).quantity;
+        QTest::mouseClick(view.viewport(), Qt::LeftButton, {}, QPoint(quantity.right() - 10, quantity.center().y()));
+        QTest::mouseClick(view.viewport(), Qt::LeftButton, {}, QPoint(quantity.left() + 10, quantity.center().y()));
+        QCOMPARE(first.data(CardListModel::QuantityRole).toInt(), 2);
+
+        // De volta à edição: os botões funcionam
+        delegate->setReadOnly(false);
+        QTest::mouseClick(view.viewport(), Qt::LeftButton, {}, QPoint(quantity.right() - 10, quantity.center().y()));
+        QCOMPARE(first.data(CardListModel::QuantityRole).toInt(), 3);
+    }
 };
 
 QTEST_MAIN(TestCardRowDelegate)

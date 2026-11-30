@@ -44,6 +44,18 @@ void paintCounter(QPainter *painter, const QPalette &palette, const QFont &font,
     painter->drawText(rects.value, Qt::AlignCenter, QString::number(quantity));
 }
 
+void paintQuantity(QPainter *painter, const QPalette &palette, const QFont &font, const CounterRects &rects,
+                   int quantity)
+{
+    QFont valueFont = font;
+    valueFont.setBold(quantity > 0);
+    painter->setFont(valueFont);
+    painter->setPen(quantity > 0 ? palette.text().color() : palette.placeholderText().color());
+    const QRect area(rects.minus.left(), rects.value.top(), rects.plus.right() - rects.minus.left() + 1,
+                     rects.value.height());
+    painter->drawText(area, Qt::AlignCenter, QStringLiteral("x%1").arg(quantity));
+}
+
 int variantTagWidth(const QFont &font, const QString &tag)
 {
     if (tag.isEmpty())

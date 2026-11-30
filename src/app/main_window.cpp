@@ -21,6 +21,7 @@
 #include <QLabel>
 #include <QListView>
 #include <QPainter>
+#include <QPushButton>
 #include <QSet>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -113,7 +114,7 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     auto *cardsLayout = new QVBoxLayout(cardsPane);
     cardsLayout->setContentsMargins(0, 0, 0, 0);
     cardsLayout->setSpacing(0);
-    cardsLayout->addWidget(createOwnershipFilter());
+    cardsLayout->addWidget(createCollectionBar());
     m_rowHeader = new vx::ui::CardRowHeader(m_view, cardsPane);
     cardsLayout->addWidget(m_rowHeader);
     cardsLayout->addWidget(m_view, 1);
@@ -156,6 +157,7 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     connect(m_priorityTimer, &QTimer::timeout, this, &MainWindow::emitPriorityCards);
 
     reloadCatalog();
+    setCollectionEditing(false);
     showMainMenu();
 }
 
@@ -181,8 +183,61 @@ void MainWindow::showMainMenu()
 void MainWindow::showCollection()
 {
     m_pages->setCurrentWidget(m_collectionPage);
+    setCollectionEditing(false);
+}
+
+void MainWindow::showLibrary()
+{
+    m_pages->setCurrentWidget(m_collectionPage);
+    setCollectionEditing(true);
+}
+
+void MainWindow::setCollectionEditing(bool editing)
+{
+    using Ownership = vx::ui::CardFilterProxy::Ownership;
+
+    m_editingCollection = editing;
+    // Minha coleção: só as cartas que tenho, sem [-] [+].
+    // Biblioteca: todas as cartas, com [-] [+].
+    m_gridDelegate->setReadOnly(!editing);
+    m_rowDelegate->setReadOnly(!editing);
+    m_myCollectionTitle->setVisible(!editing);
+    m_editCollectionButton->setVisible(!editing);
+    m_myCollectionButton->setVisible(editing);
+    m_proxy->setOwnership(editing ? Ownership::All : Ownership::Owned);
+    updateSetVisibility();
+
+    m_view->scrollToTop();
+    m_view->viewport()->update();
+    updateCount();
     updateNavigation();
     schedulePriorityCards();
+}
+
+void MainWindow::updateSetVisibility()
+{
+    // Coleções em que o usuário tem ao menos uma carta
+    QSet<QString> owned;
+    if (!m_editingCollection) {
+        for (int row = 0; row < m_model->rowCount(); ++row) {
+            const QModelIndex index = m_model->index(row, 0);
+            if (index.data(vx::ui::CardListModel::QuantityRole).toInt() > 0)
+                owned.insert(index.data(vx::ui::CardListModel::SetKeyRole).toString());
+        }
+    }
+
+    // "Todas" (primeiro item) fica sempre à vista
+    for (int i = 1; i < m_setTree->topLevelItemCount(); ++i) {
+        QTreeWidgetItem *item = m_setTree->topLevelItem(i);
+        item->setHidden(!m_editingCollection && !owned.contains(item->data(0, kSetIdRole).toString()));
+    }
+
+    // Coleção aberta sumiu do menu: mostra "Todas"
+    QTreeWidgetItem *current = m_setTree->currentItem();
+    if ((!current || current->isHidden()) && m_setTree->topLevelItemCount() > 0) {
+        m_setTree->setCurrentItem(m_setTree->topLevelItem(0));
+        m_setTree->scrollToTop();
+    }
 }
 
 void MainWindow::showDeck()
@@ -209,7 +264,7 @@ QWidget *MainWindow::createDeckPage()
 {
     // Página provisória: a montagem de decks ainda não existe
     auto *page = new QWidget(this);
-    auto *title = new QLabel(tr("Deck"), page);
+    auto *title = new QLabel(tr("Decks"), page);
     QFont titleFont = title->font();
     titleFont.setPointSize(titleFont.pointSize() + 10);
     titleFont.setBold(true);
@@ -227,49 +282,47 @@ QWidget *MainWindow::createDeckPage()
     return page;
 }
 
-QWidget *MainWindow::createOwnershipFilter()
+QWidget *MainWindow::createCollectionBar()
 {
-    using Ownership = vx::ui::CardFilterProxy::Ownership;
-
     auto *bar = new QWidget(this);
     auto *grid = new QGridLayout(bar);
     grid->setContentsMargins(8, 6, 8, 6);
-    auto *filter = new QWidget(bar);
-    auto *layout = new QHBoxLayout(filter);
-    layout->setContentsMargins(0, 0, 0, 0);
 
-    // Possuo: as que tenho; Inserir: as que faltam na coleção; Todas
-    m_ownershipButtons = new QButtonGroup(bar);
-    m_ownershipButtons->setExclusive(true);
-    const QList<QPair<QString, Ownership>> options = {{tr("Possuo"), Ownership::Owned},
-                                                      {tr("Inserir"), Ownership::Missing},
-                                                      {tr("Todas"), Ownership::All}};
-    for (const auto &[label, ownership] : options) {
-        auto *button = new QToolButton(bar);
-        button->setText(label);
-        button->setCheckable(true);
-        button->setChecked(ownership == Ownership::All);
-        button->setToolButtonStyle(Qt::ToolButtonTextOnly);
-        button->setMinimumWidth(90);
-        m_ownershipButtons->addButton(button, static_cast<int>(ownership));
-        layout->addWidget(button);
-    }
+    // Minha coleção: título no centro e "Editar Coleção" à esquerda, que abre
+    // a biblioteca de cartas
+    m_myCollectionTitle = new QLabel(tr("Minha coleção"), bar);
+    QFont titleFont = m_myCollectionTitle->font();
+    titleFont.setPointSize(titleFont.pointSize() + 2);
+    titleFont.setBold(true);
+    m_myCollectionTitle->setFont(titleFont);
+    m_myCollectionTitle->setAlignment(Qt::AlignCenter);
 
-    connect(m_ownershipButtons, &QButtonGroup::idClicked, this, [this](int id) {
-        m_proxy->setOwnership(static_cast<Ownership>(id));
-        m_view->scrollToTop();
-        updateCount();
-        schedulePriorityCards();
-    });
+    auto *editButton = new QPushButton(tr("Editar Coleção"), bar);
+    editButton->setCursor(Qt::PointingHandCursor);
+    editButton->setToolTip(tr("Abrir a biblioteca de cartas para incluir ou remover cartas"));
+    connect(editButton, &QPushButton::clicked, this, &MainWindow::showLibrary);
+    m_editCollectionButton = editButton;
 
-    // Filtro no centro, visualização à direita. A coluna da esquerda tem a
-    // mesma largura mínima da direita para o filtro ficar centralizado.
+    // Biblioteca: todas as cartas, sem filtro; "Minha coleção" à esquerda volta
+    auto *backButton = new QPushButton(tr("Minha coleção"), bar);
+    backButton->setCursor(Qt::PointingHandCursor);
+    backButton->setToolTip(tr("Voltar para as cartas da sua coleção"));
+    connect(backButton, &QPushButton::clicked, this, &MainWindow::showCollection);
+    m_myCollectionButton = backButton;
+
+    // Botão à esquerda, título no centro, visualização à direita. As colunas
+    // das pontas têm a mesma largura mínima para o centro ficar centralizado.
     QWidget *viewToggle = createViewToggle(bar);
-    grid->addWidget(filter, 0, 1);
+    grid->addWidget(editButton, 0, 0, Qt::AlignLeft);
+    grid->addWidget(backButton, 0, 0, Qt::AlignLeft);
+    grid->addWidget(m_myCollectionTitle, 0, 1);
     grid->addWidget(viewToggle, 0, 2, Qt::AlignRight);
     grid->setColumnStretch(0, 1);
     grid->setColumnStretch(2, 1);
-    grid->setColumnMinimumWidth(0, viewToggle->sizeHint().width());
+    const int sideWidth = qMax(viewToggle->sizeHint().width(),
+                               qMax(editButton->sizeHint().width(), backButton->sizeHint().width()));
+    grid->setColumnMinimumWidth(0, sideWidth);
+    grid->setColumnMinimumWidth(2, sideWidth);
     return bar;
 }
 
@@ -398,6 +451,7 @@ void MainWindow::reloadCatalog()
 {
     m_model->setEntries(m_repository->loadCatalog());
     rebuildSetTree();
+    updateSetVisibility();
     updateCount();
     schedulePriorityCards();
 }

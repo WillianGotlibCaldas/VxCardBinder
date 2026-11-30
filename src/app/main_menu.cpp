@@ -55,8 +55,8 @@ MainMenu::MainMenu(QWidget *parent)
     heading->setFont(headingFont);
     heading->setAlignment(Qt::AlignCenter);
 
-    QPushButton *collection = makeEntry(tr("Coleção"), tr("Veja e organize as cartas do catálogo."), this);
-    QPushButton *deck = makeEntry(tr("Deck"), tr("Monte e gerencie os seus decks."), this);
+    QPushButton *collection = makeEntry(tr("Coleção"), tr("Veja as cartas que você tem e edite a sua coleção."), this);
+    QPushButton *deck = makeEntry(tr("Decks"), tr("Monte e gerencie os seus decks."), this);
     connect(collection, &QPushButton::clicked, this, &MainMenu::collectionRequested);
     connect(deck, &QPushButton::clicked, this, &MainMenu::deckRequested);
 
@@ -70,8 +70,8 @@ MainMenu::MainMenu(QWidget *parent)
     auto *entries = new QHBoxLayout;
     entries->setSpacing(32);
     entries->addStretch();
-    entries->addWidget(collection);
     entries->addWidget(deck);
+    entries->addWidget(collection);
     entries->addStretch();
 
     auto *layout = new QVBoxLayout(this);

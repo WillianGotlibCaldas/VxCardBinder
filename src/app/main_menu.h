@@ -2,8 +2,8 @@
 
 #include <QWidget>
 
-// Menu principal: tela inicial com as duas áreas do aplicativo,
-// "Coleção" (as cartas do catálogo) e "Deck", e o acesso às fontes de dados.
+// Menu principal: tela inicial com as duas áreas do aplicativo, "Decks" e
+// "Coleção" (abre em "Minha coleção"), e o acesso às fontes de dados.
 class MainMenu : public QWidget
 {
     Q_OBJECT
