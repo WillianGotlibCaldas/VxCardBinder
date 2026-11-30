@@ -504,6 +504,13 @@ QList<domain::CatalogEntry> CatalogRepository::loadCatalog() const
     QList<domain::CatalogEntry> entries;
     QSqlQuery query(m_db);
     query.setForwardOnly(true);
+
+    // Um "?" por idioma só-básica; lista vazia vira NULL (IN (NULL) é falso)
+    QStringList placeholders;
+    for (qsizetype i = 0; i < m_normalOnlyLanguages.size(); ++i)
+        placeholders << QStringLiteral("?");
+    const QString normalOnly = placeholders.isEmpty() ? QStringLiteral("NULL") : placeholders.join(u',');
+
     // Uma linha por id de carta, do idioma de maior prioridade. A ordem dentro
     // da coleção segue o idioma mais completo (o último da lista).
     const bool prepared = prepareWithPriority(query, QStringLiteral(
@@ -516,7 +523,14 @@ QList<domain::CatalogEntry> CatalogRepository::loadCatalog() const
         "                                WHERE x.id = ch.id AND x.image_url IS NOT NULL"
         "                                ORDER BY p.rank LIMIT 1)),"
         "        ch.rarity, ch.category, ch.illustrator, ch.position, ch.details_loaded,"
-        "        ds.name, ds.card_count_official"
+        "        ds.name, ds.card_count_official,"
+        // Variantes: objeto "variants" do idioma preferido que o tenha
+        "        (SELECT json_extract(x.source_json, '$.variants') FROM cards x JOIN prio p ON p.language = x.language"
+        "          WHERE x.id = ch.id AND x.source_json LIKE '%\"variants\"%'"
+        "            AND CASE WHEN json_valid(x.source_json)"
+        "                     THEN json_type(x.source_json, '$.variants') = 'object' ELSE 0 END"
+        "          ORDER BY p.rank LIMIT 1),"
+        "        EXISTS (SELECT 1 FROM cards x WHERE x.id = ch.id AND x.language IN (") + normalOnly + QStringLiteral("))"
         " FROM chosen ch JOIN ordered_set ds ON ds.id = ch.set_id"
         " WHERE ch.rn = 1"
         " ORDER BY ") + kSetOrder + QStringLiteral(
@@ -524,6 +538,8 @@ QList<domain::CatalogEntry> CatalogRepository::loadCatalog() const
         "   WHERE x.id = ch.id ORDER BY p.rank DESC LIMIT 1), ch.id"));
     if (!prepared)
         return entries;
+    for (const QString &language : m_normalOnlyLanguages)
+        query.addBindValue(language);
     if (!query.exec()) {
         fail(query.lastError().text());
         return entries;
@@ -543,6 +559,10 @@ QList<domain::CatalogEntry> CatalogRepository::loadCatalog() const
         entry.card.detailsLoaded = query.value(10).toBool();
         entry.setName = query.value(11).toString();
         entry.setOfficialCount = query.value(12).toInt();
+        if (!query.value(13).isNull())
+            entry.card.variants = domain::variantsFromJson(query.value(13).toString().toUtf8());
+        if (entry.card.variants == domain::kVariantsUnknown && query.value(14).toBool())
+            entry.card.variants = domain::VariantNormal;
         entries << entry;
     }
     return entries;

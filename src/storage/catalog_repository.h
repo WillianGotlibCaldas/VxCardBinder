@@ -64,6 +64,11 @@ public:
     void setLanguagePriority(QStringList languages) { m_languagePriority = std::move(languages); }
     QStringList languagePriority() const { return m_languagePriority; }
 
+    // Idiomas cujas cartas só existem na versão básica (ex.: base do TCG
+    // Pocket, jogo digital). Vale quando nenhum idioma informa as variantes.
+    void setNormalOnlyLanguages(QStringList languages) { m_normalOnlyLanguages = std::move(languages); }
+    QStringList normalOnlyLanguages() const { return m_normalOnlyLanguages; }
+
     // Todas as coleções, como vieram de cada idioma.
     QList<domain::CardSet> loadSets() const;
 
@@ -72,7 +77,8 @@ public:
     QList<domain::CardSet> loadDisplaySets() const;
 
     // Uma carta por id, na versão do idioma preferido. Imagem ausente é
-    // completada com a do próximo idioma que a tenha.
+    // completada com a do próximo idioma que a tenha. As variantes (B/F/RF)
+    // vêm do idioma preferido que as informe.
     QList<domain::CatalogEntry> loadCatalog() const;
 
     QString lastError() const { return m_lastError; }
@@ -85,6 +91,7 @@ private:
 
     QSqlDatabase m_db;
     QStringList m_languagePriority;
+    QStringList m_normalOnlyLanguages;
     mutable QString m_lastError;
 };
 

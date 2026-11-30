@@ -7,18 +7,26 @@
 #include "ui/card_list_model.h"
 #include "ui/image_cache.h"
 
-#include <QComboBox>
+#include <QDate>
+#include <QHeaderView>
 #include <QLabel>
 #include <QListView>
 #include <QRegularExpression>
-#include <QScrollBar>
+#include <QSet>
 #include <QSortFilterProxyModel>
+#include <QSplitter>
 #include <QStackedWidget>
-#include <QStandardItemModel>
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
+#include <QTreeWidget>
 #include <QVBoxLayout>
+
+namespace {
+
+constexpr int kSetIdRole = Qt::UserRole + 1;
+
+} // namespace
 
 MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
                        vx::services::CatalogSyncService *sync,
@@ -28,15 +36,15 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     , m_repository(repository)
     , m_pages(new QStackedWidget(this))
     , m_mainMenu(new MainMenu(this))
+    , m_collectionPage(new QSplitter(Qt::Horizontal, this))
     , m_deckPage(nullptr)
     , m_navigationBar(nullptr)
-    , m_filterBar(nullptr)
     , m_model(new vx::ui::CardListModel(this))
     , m_proxy(new QSortFilterProxyModel(this))
+    , m_setTree(new QTreeWidget(this))
     , m_view(new QListView(this))
-    , m_setFilter(new QComboBox(this))
     , m_countLabel(new QLabel(this))
-    , m_visibleTimer(new QTimer(this))
+    , m_priorityTimer(new QTimer(this))
 {
     setWindowTitle(QStringLiteral("VxCardBinder"));
     resize(1280, 800);
@@ -50,13 +58,18 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     m_navigationBar->setMovable(false);
     m_navigationBar->addAction(tr("Menu principal"), this, &MainWindow::showMainMenu);
 
-    m_filterBar = addToolBar(tr("Filtros"));
-    m_filterBar->setMovable(false);
-    m_filterBar->addWidget(new QLabel(tr("Coleção: "), this));
-    m_setFilter->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    m_setFilter->setMaxVisibleItems(30);
-    m_filterBar->addWidget(m_setFilter);
-    connect(m_setFilter, &QComboBox::currentIndexChanged, this, &MainWindow::applySetFilter);
+    // Menu lateral: coleções agrupadas por série, com mês/ano de lançamento
+    m_setTree->setColumnCount(2);
+    m_setTree->setHeaderLabels({tr("Coleção"), tr("Lançamento")});
+    m_setTree->setRootIsDecorated(true);
+    m_setTree->setUniformRowHeights(true);
+    m_setTree->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_setTree->header()->setStretchLastSection(false);
+    m_setTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_setTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    m_setTree->setMinimumWidth(240);
+    connect(m_setTree, &QTreeWidget::currentItemChanged, this,
+            [this](QTreeWidgetItem *current) { selectSet(current); });
 
     // Grade de cartas: células de tamanho fixo que se reorganizam com a largura
     m_view->setViewMode(QListView::IconMode);
@@ -72,10 +85,17 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     m_view->setItemDelegate(new vx::ui::CardDelegate(images, m_view));
     m_view->setModel(m_proxy);
 
-    // Páginas: menu principal, Coleção (grade) e Deck
+    m_collectionPage->addWidget(m_setTree);
+    m_collectionPage->addWidget(m_view);
+    m_collectionPage->setStretchFactor(0, 0);
+    m_collectionPage->setStretchFactor(1, 1);
+    m_collectionPage->setChildrenCollapsible(false);
+    m_collectionPage->setSizes({320, 960});
+
+    // Páginas: menu principal, Coleção (menu lateral + grade) e Deck
     m_deckPage = createDeckPage();
     m_pages->addWidget(m_mainMenu);
-    m_pages->addWidget(m_view);
+    m_pages->addWidget(m_collectionPage);
     m_pages->addWidget(m_deckPage);
     setCentralWidget(m_pages);
     connect(m_mainMenu, &MainMenu::collectionRequested, this, &MainWindow::showCollection);
@@ -89,17 +109,25 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     connect(sync, &vx::services::CatalogSyncService::raritiesChecked, m_model, &vx::ui::CardListModel::markRaritiesChecked);
     connect(sync, &vx::services::CatalogSyncService::statusChanged, this, &MainWindow::showStatus);
 
-    // Cartas visíveis: avisa depois que a rolagem para (regra R3)
-    m_visibleTimer->setSingleShot(true);
-    m_visibleTimer->setInterval(300);
-    connect(m_visibleTimer, &QTimer::timeout, this, &MainWindow::emitVisibleCards);
-    connect(m_view->verticalScrollBar(), &QScrollBar::valueChanged, this, &MainWindow::scheduleVisibleCards);
-    connect(m_proxy, &QAbstractItemModel::modelReset, this, &MainWindow::scheduleVisibleCards);
-    connect(m_proxy, &QAbstractItemModel::layoutChanged, this, &MainWindow::scheduleVisibleCards);
-    connect(m_proxy, &QAbstractItemModel::rowsInserted, this, &MainWindow::scheduleVisibleCards);
+    // Linhas entram e saem quando as variantes chegam: atualiza o contador
+    connect(m_proxy, &QAbstractItemModel::rowsInserted, this, &MainWindow::updateCount);
+    connect(m_proxy, &QAbstractItemModel::rowsRemoved, this, &MainWindow::updateCount);
+
+    // Cartas da coleção aberta: avisa uma vez, depois que a troca assenta (regra R3)
+    m_priorityTimer->setSingleShot(true);
+    m_priorityTimer->setInterval(300);
+    connect(m_priorityTimer, &QTimer::timeout, this, &MainWindow::emitPriorityCards);
 
     reloadCatalog();
     showMainMenu();
+}
+
+QString MainWindow::formatReleaseMonth(const QString &isoDate)
+{
+    const QDate date = QDate::fromString(isoDate.left(10), Qt::ISODate);
+    if (!date.isValid())
+        return QStringLiteral("—");
+    return date.toString(QStringLiteral("MM/yyyy"));
 }
 
 void MainWindow::showStatus(const QString &message)
@@ -115,9 +143,9 @@ void MainWindow::showMainMenu()
 
 void MainWindow::showCollection()
 {
-    m_pages->setCurrentWidget(m_view);
+    m_pages->setCurrentWidget(m_collectionPage);
     updateNavigation();
-    scheduleVisibleCards();
+    schedulePriorityCards();
 }
 
 void MainWindow::showDeck()
@@ -130,8 +158,7 @@ void MainWindow::updateNavigation()
 {
     QWidget *current = m_pages->currentWidget();
     m_navigationBar->setVisible(current != m_mainMenu);
-    m_filterBar->setVisible(current == m_view);
-    m_countLabel->setVisible(current == m_view);
+    m_countLabel->setVisible(current == m_collectionPage);
 }
 
 QWidget *MainWindow::createDeckPage()
@@ -156,90 +183,118 @@ QWidget *MainWindow::createDeckPage()
     return page;
 }
 
-void MainWindow::scheduleVisibleCards()
+void MainWindow::schedulePriorityCards()
 {
-    m_visibleTimer->start();
+    m_priorityTimer->start();
 }
 
-void MainWindow::emitVisibleCards()
+void MainWindow::emitPriorityCards()
 {
     // Só a Coleção mostra cartas; fora dela não há o que priorizar
-    if (m_pages->currentWidget() != m_view)
+    if (m_pages->currentWidget() != m_collectionPage)
         return;
-
-    const int rows = m_proxy->rowCount();
-    if (rows == 0)
-        return;
-
-    // Primeira e última célula na tela; inclui mais uma tela à frente
-    const QRect area = m_view->viewport()->rect();
-    const QModelIndex first = m_view->indexAt(area.topLeft() + QPoint(8, 8));
-    QModelIndex last = m_view->indexAt(area.bottomRight() - QPoint(8, 8));
-    const int firstRow = first.isValid() ? first.row() : 0;
-    int lastRow = last.isValid() ? last.row() : qMin(rows - 1, firstRow + 60);
-    lastRow = qMin(rows - 1, lastRow + (lastRow - firstRow + 1));
 
     QStringList ids;
-    for (int row = firstRow; row <= lastRow; ++row)
-        ids << m_proxy->index(row, 0).data(vx::ui::CardListModel::CardIdRole).toString();
-    emit visibleCardsChanged(ids);
+    QSet<QString> seen;
+    for (int row = 0; row < m_proxy->rowCount(); ++row) {
+        const QString id = m_proxy->index(row, 0).data(vx::ui::CardListModel::CardIdRole).toString();
+        if (!seen.contains(id)) {
+            seen.insert(id);
+            ids << id;
+        }
+    }
+    if (!ids.isEmpty())
+        emit priorityCardsChanged(ids);
 }
 
 void MainWindow::reloadCatalog()
 {
     m_model->setEntries(m_repository->loadCatalog());
-    rebuildSetFilter();
+    rebuildSetTree();
     updateCount();
+    schedulePriorityCards();
 }
 
-void MainWindow::rebuildSetFilter()
+void MainWindow::rebuildSetTree()
 {
-    const QString previous = m_setFilter->currentData().toString();
+    const QString previous = m_currentSetId;
 
-    QSignalBlocker blocker(m_setFilter);
-    m_setFilter->clear();
-    m_setFilter->addItem(tr("Todas as coleções"), QString());
+    QSignalBlocker blocker(m_setTree);
+    m_setTree->clear();
 
     // Coleções com cartas, já agrupadas por série e na ordem de lançamento
-    auto *items = qobject_cast<QStandardItemModel *>(m_setFilter->model());
+    QTreeWidgetItem *serie = nullptr;
     QString currentGroup;
+    QTreeWidgetItem *toSelect = nullptr;
+    QTreeWidgetItem *newest = nullptr;
+    QString newestDate;
     for (const vx::domain::CardSet &set : m_repository->loadDisplaySets()) {
-        const QString key = set.id;
-
         // Cabeçalho não selecionável por série
         const QString group = set.serieName.isEmpty() ? tr("Outras") : set.serieName;
-        if (group != currentGroup) {
+        if (!serie || group != currentGroup) {
             currentGroup = group;
-            m_setFilter->addItem(group);
-            if (items) {
-                QStandardItem *header = items->item(items->rowCount() - 1);
-                header->setFlags(header->flags() & ~(Qt::ItemIsSelectable | Qt::ItemIsEnabled));
-                QFont font = header->font();
-                font.setBold(true);
-                header->setFont(font);
-            }
+            serie = new QTreeWidgetItem(m_setTree, {group});
+            serie->setFlags(Qt::ItemIsEnabled);
+            QFont font = serie->font(0);
+            font.setBold(true);
+            serie->setFont(0, font);
+            serie->setFirstColumnSpanned(true);
         }
-        m_setFilter->addItem(QStringLiteral("    ") + set.name, key);
-    }
 
-    const int index = m_setFilter->findData(previous);
-    m_setFilter->setCurrentIndex(index >= 0 ? index : 0);
-    applySetFilter();
+        auto *item = new QTreeWidgetItem(serie, {set.name, formatReleaseMonth(set.releaseDate)});
+        item->setData(0, kSetIdRole, set.id);
+        item->setToolTip(0, set.name);
+        item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
+
+        if (set.id == previous)
+            toSelect = item;
+        if (!set.releaseDate.isEmpty() && set.releaseDate >= newestDate) {
+            newestDate = set.releaseDate;
+            newest = item;
+        }
+    }
+    m_setTree->expandAll();
+
+    // Mantém a coleção aberta; na primeira vez, a lançada mais recentemente
+    if (!toSelect)
+        toSelect = newest;
+    if (!toSelect && serie && serie->childCount() > 0)
+        toSelect = serie->child(0);
+
+    if (toSelect) {
+        m_setTree->setCurrentItem(toSelect);
+        m_setTree->scrollToItem(toSelect);
+    }
+    blocker.unblock();
+    selectSet(toSelect);
 }
 
-void MainWindow::applySetFilter()
+void MainWindow::selectSet(QTreeWidgetItem *item)
 {
-    const QString key = m_setFilter->currentData().toString();
-    if (key.isEmpty())
-        m_proxy->setFilterRegularExpression(QRegularExpression());
-    else
-        m_proxy->setFilterRegularExpression(
-            QRegularExpression(QRegularExpression::anchoredPattern(QRegularExpression::escape(key))));
-    m_view->scrollToTop();
+    if (!item)
+        return;
+    const QString setId = item->data(0, kSetIdRole).toString();
+    if (setId.isEmpty())
+        return; // cabeçalho de série
+    applySetFilter(setId);
+}
+
+void MainWindow::applySetFilter(const QString &setId)
+{
+    const bool changed = setId != m_currentSetId;
+    m_currentSetId = setId;
+    m_proxy->setFilterRegularExpression(
+        QRegularExpression(QRegularExpression::anchoredPattern(QRegularExpression::escape(setId))));
+    if (changed)
+        m_view->scrollToTop();
     updateCount();
+    schedulePriorityCards();
 }
 
 void MainWindow::updateCount()
 {
-    m_countLabel->setText(tr("%1 de %2 cartas").arg(m_proxy->rowCount()).arg(m_model->rowCount()));
+    QSet<QString> cards;
+    for (int row = 0; row < m_proxy->rowCount(); ++row)
+        cards.insert(m_proxy->index(row, 0).data(vx::ui::CardListModel::CardIdRole).toString());
+    m_countLabel->setText(tr("%1 cartas, %2 versões").arg(cards.size()).arg(m_proxy->rowCount()));
 }

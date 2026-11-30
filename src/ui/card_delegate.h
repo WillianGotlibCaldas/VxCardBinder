@@ -8,7 +8,7 @@ class ImageCache;
 
 // Desenha uma carta na grade:
 //   topo  : nome da coleção e numeração
-//   meio  : imagem da carta
+//   meio  : imagem da carta, com a TAG do acabamento (B/F/RF) no canto de cima
 //   rodapé: raridade
 class CardDelegate : public QStyledItemDelegate
 {

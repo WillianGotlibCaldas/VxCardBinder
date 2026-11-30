@@ -97,6 +97,35 @@ void CardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, 
                           index.data(Qt::DisplayRole).toString() + u"\n\n" + text);
     }
 
+    // TAG do acabamento no topo da carta: B (básica), F (foil), RF (reverse foil)
+    const QString tag = index.data(CardListModel::VariantTagRole).toString();
+    if (!tag.isEmpty()) {
+        QFont tagFont = option.font;
+        tagFont.setBold(true);
+        const QFontMetrics tagMetrics(tagFont);
+        const int tagWidth = qMax(tagMetrics.horizontalAdvance(tag) + 12, tagMetrics.height() + 6);
+        const QRect tagRect(imageRect.left() + 6, imageRect.top() + 6, tagWidth, tagMetrics.height() + 4);
+
+        QColor fill;
+        switch (index.data(CardListModel::VariantRole).toInt()) {
+        case domain::VariantHolo:
+            fill = QColor(0xB8, 0x86, 0x0B); // dourado
+            break;
+        case domain::VariantReverse:
+            fill = QColor(0x6A, 0x4C, 0xB8); // violeta
+            break;
+        default:
+            fill = QColor(0x4A, 0x55, 0x60); // cinza
+            break;
+        }
+        painter->setPen(QPen(QColor(255, 255, 255, 200), 1.0));
+        painter->setBrush(fill);
+        painter->drawRoundedRect(QRectF(tagRect).adjusted(0.5, 0.5, -0.5, -0.5), 4, 4);
+        painter->setFont(tagFont);
+        painter->setPen(Qt::white);
+        painter->drawText(tagRect, Qt::AlignCenter, tag);
+    }
+
     // Selo de idioma: carta sem versão em português (regra R1)
     const QString language = index.data(CardListModel::LanguageRole).toString();
     if (!language.isEmpty() && !language.startsWith(u"pt")) {

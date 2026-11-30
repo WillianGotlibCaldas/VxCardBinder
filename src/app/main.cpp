@@ -45,6 +45,8 @@ int main(int argc, char *argv[])
 
     vx::storage::CatalogRepository repository(database.connection());
     repository.setLanguagePriority(languagePriority);
+    // TCG Pocket é digital: só existe a versão básica (B)
+    repository.setNormalOnlyLanguages({pocketDbLanguage});
     vx::storage::ImageRepository imageRepository(database.connection());
 
     vx::catalog_sources::TcgdexClient tcgdex(&network);
@@ -66,7 +68,7 @@ int main(int argc, char *argv[])
                      &window, &MainWindow::reloadCatalog);
     QObject::connect(&pocketImport, &vx::services::PocketDatabaseImportService::statusChanged,
                      &window, &MainWindow::showStatus);
-    QObject::connect(&window, &MainWindow::visibleCardsChanged,
+    QObject::connect(&window, &MainWindow::priorityCardsChanged,
                      &details, &vx::services::CardDetailCollector::prioritize);
     QObject::connect(&details, &vx::services::CardDetailCollector::cardDetailsSaved,
                      window.model(), &vx::ui::CardListModel::applyCardDetails);
