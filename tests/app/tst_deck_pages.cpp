@@ -16,8 +16,10 @@
 #include "ui/deck_tile_delegate.h"
 #include "ui/image_cache.h"
 
+#include <QAction>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QListView>
 #include <QListWidget>
 #include <QNetworkAccessManager>
@@ -294,6 +296,67 @@ private slots:
         QCOMPARE(list->item(1)->text(), QStringLiteral("Pikachu Raio"));
         QCOMPARE(list->item(1)->data(ui::DeckTileDelegate::CardCountRole).toInt(), 17);
         shot(&page, QStringLiteral("3-lista"));
+    }
+
+    void optionsButtonFavoriteDuplicateRemove()
+    {
+        DeckListPage page(m_decks.get(), &m_model, m_images.get());
+        page.resize(1280, 800);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        page.reload();
+        auto *list = page.findChild<QListWidget *>();
+        QSignalSpy opened(&page, &DeckListPage::deckOpened);
+
+        // Clica no ⋮ do deck e escolhe a ação pelo texto
+        QString chosen;
+        QStringList offered;
+        page.setMenuRunner([&](QMenu *menu, const QPoint &) {
+            offered.clear();
+            for (QAction *action : menu->actions()) {
+                if (!action->isSeparator())
+                    offered << action->text();
+            }
+            for (QAction *action : menu->actions()) {
+                if (action->text().contains(chosen)) {
+                    action->trigger();
+                    return;
+                }
+            }
+        });
+        auto clickOptions = [&](int row, const QString &action) {
+            chosen = action;
+            const QRect button = ui::DeckTileDelegate::menuButtonRect(list->visualItemRect(list->item(row)));
+            QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, button.center());
+        };
+
+        clickOptions(1, QStringLiteral("Duplicar"));
+        QCOMPARE(offered, (QStringList{QStringLiteral("★ Favoritar"), QStringLiteral("Duplicar"),
+                                       QStringLiteral("Remover…")}));
+        QCOMPARE(opened.count(), 0); // o ⋮ não abre o deck
+        QCOMPARE(list->count(), 3);
+        // Cópia é a mais recente: vem logo depois de "Criar Deck"
+        QCOMPARE(list->item(1)->text(), QStringLiteral("Pikachu Raio (cópia)"));
+        QCOMPARE(list->item(1)->data(ui::DeckTileDelegate::CardCountRole).toInt(), 17);
+
+        // Favoritar o original: passa para a frente
+        clickOptions(2, QStringLiteral("Favoritar"));
+        QCOMPARE(list->item(1)->text(), QStringLiteral("Pikachu Raio"));
+        QVERIFY(list->item(1)->data(ui::DeckTileDelegate::FavoriteRole).toBool());
+        shot(&page, QStringLiteral("5-lista-favorito"));
+        clickOptions(1, QStringLiteral("Duplicar")); // abre o menu para ver o texto
+        QVERIFY(offered.contains(QStringLiteral("☆ Remover dos favoritos")));
+        QCOMPARE(list->count(), 4);
+
+        // Remover: cancelar mantém; confirmar apaga
+        bool confirm = false;
+        page.setDeleteConfirmation([&](const QString &) { return confirm; });
+        clickOptions(list->count() - 1, QStringLiteral("Remover"));
+        QCOMPARE(list->count(), 4);
+        confirm = true;
+        clickOptions(list->count() - 1, QStringLiteral("Remover"));
+        QCOMPARE(list->count(), 3);
+        QCOMPARE(m_decks->listDecks().size(), 2);
     }
 
 private:

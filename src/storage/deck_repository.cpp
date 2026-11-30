@@ -36,8 +36,9 @@ QList<domain::DeckSummary> DeckRepository::listDecks() const
     query.setForwardOnly(true);
     if (!query.exec(QStringLiteral(
             "SELECT d.id, d.name, d.cover_card_id, d.updated_at,"
-            "       COALESCE((SELECT SUM(c.quantity) FROM deck_cards c WHERE c.deck_id = d.id), 0)"
-            " FROM decks d ORDER BY d.updated_at DESC, d.id DESC"))) {
+            "       COALESCE((SELECT SUM(c.quantity) FROM deck_cards c WHERE c.deck_id = d.id), 0),"
+            "       d.favorite"
+            " FROM decks d ORDER BY d.favorite DESC, d.updated_at DESC, d.id DESC"))) {
         m_lastError = query.lastError().text();
         return decks;
     }
@@ -48,9 +49,64 @@ QList<domain::DeckSummary> DeckRepository::listDecks() const
         deck.coverCardId = query.value(2).toString();
         deck.updatedAt = query.value(3).toString();
         deck.cardCount = query.value(4).toInt();
+        deck.favorite = query.value(5).toBool();
         decks << deck;
     }
     return decks;
+}
+
+bool DeckRepository::setFavorite(qint64 deckId, bool favorite)
+{
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral("UPDATE decks SET favorite = :favorite WHERE id = :id"));
+    query.bindValue(QStringLiteral(":favorite"), favorite ? 1 : 0);
+    query.bindValue(QStringLiteral(":id"), deckId);
+    if (!query.exec()) {
+        m_lastError = query.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+qint64 DeckRepository::duplicateDeck(qint64 deckId, const QString &name)
+{
+    if (!m_db.transaction()) {
+        m_lastError = m_db.lastError().text();
+        return 0;
+    }
+    auto fail = [this](const QSqlQuery &query) {
+        m_lastError = query.lastError().text();
+        m_db.rollback();
+        return qint64(0);
+    };
+
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral(
+        "INSERT INTO decks (name, cover_card_id) SELECT :name, cover_card_id FROM decks WHERE id = :id"));
+    query.bindValue(QStringLiteral(":name"), name);
+    query.bindValue(QStringLiteral(":id"), deckId);
+    if (!query.exec())
+        return fail(query);
+    if (query.numRowsAffected() != 1) {
+        m_lastError = QStringLiteral("deck %1 não existe").arg(deckId);
+        m_db.rollback();
+        return 0;
+    }
+    const qint64 copyId = query.lastInsertId().toLongLong();
+
+    query.prepare(QStringLiteral(
+        "INSERT INTO deck_cards (deck_id, card_id, variant, quantity, position)"
+        " SELECT :copy, card_id, variant, quantity, position FROM deck_cards WHERE deck_id = :id"));
+    query.bindValue(QStringLiteral(":copy"), copyId);
+    query.bindValue(QStringLiteral(":id"), deckId);
+    if (!query.exec())
+        return fail(query);
+
+    if (!m_db.commit()) {
+        m_lastError = m_db.lastError().text();
+        return 0;
+    }
+    return copyId;
 }
 
 qint64 DeckRepository::createDeck(const QString &name)

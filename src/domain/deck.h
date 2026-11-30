@@ -123,6 +123,7 @@ struct DeckSummary
     QString coverCardId; // carta da capa; vazio = ainda sem cartas
     int cardCount = 0;
     QString updatedAt;   // "aaaa-mm-dd hh:mm:ss" (UTC, do SQLite)
+    bool favorite = false; // favoritos vêm primeiro na lista
 };
 
 } // namespace vx::domain

@@ -10,10 +10,20 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QSet>
 #include <QVBoxLayout>
 
 using vx::ui::DeckTileDelegate;
+
+namespace {
+
+qint64 deckIdOf(const QListWidgetItem *item)
+{
+    return item ? item->data(DeckTileDelegate::DeckIdRole).toLongLong() : 0;
+}
+
+} // namespace
 
 DeckListPage::DeckListPage(vx::storage::DeckRepository *decks, vx::ui::CardListModel *cards,
                            vx::ui::ImageCache *images, QWidget *parent)
@@ -45,6 +55,7 @@ DeckListPage::DeckListPage(vx::storage::DeckRepository *decks, vx::ui::CardListM
     m_list->setContextMenuPolicy(Qt::CustomContextMenu);
     m_list->setItemDelegate(new DeckTileDelegate(images, m_list));
     m_list->setCursor(Qt::PointingHandCursor);
+    m_list->viewport()->installEventFilter(this);
 
     // Só o clique abre (itemActivated repetiria no duplo clique e criaria dois decks)
     connect(m_list, &QListWidget::itemClicked, this, &DeckListPage::activate);
@@ -63,8 +74,7 @@ DeckListPage::DeckListPage(vx::storage::DeckRepository *decks, vx::ui::CardListM
 
 void DeckListPage::reload()
 {
-    const qint64 current = m_list->currentItem() ? m_list->currentItem()->data(DeckTileDelegate::DeckIdRole).toLongLong()
-                                                 : 0;
+    const qint64 current = deckIdOf(m_list->currentItem());
     m_list->clear();
 
     // Primeiro bloco: "Criar Deck"
@@ -77,6 +87,7 @@ void DeckListPage::reload()
         auto *item = new QListWidgetItem(deck.name, m_list);
         item->setData(DeckTileDelegate::DeckIdRole, deck.id);
         item->setData(DeckTileDelegate::CardCountRole, deck.cardCount);
+        item->setData(DeckTileDelegate::FavoriteRole, deck.favorite);
         if (!deck.coverCardId.isEmpty()) {
             const QModelIndex card = m_cards->indexOfCard(deck.coverCardId, 0);
             if (card.isValid())
@@ -91,23 +102,56 @@ void DeckListPage::reload()
                                         : tr("%n deck(s)", nullptr, static_cast<int>(decks.size())));
 }
 
+bool DeckListPage::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched != m_list->viewport())
+        return QWidget::eventFilter(watched, event);
+
+    switch (event->type()) {
+    case QEvent::MouseMove:
+        // Destaque do botão ⋮ acompanha o mouse
+        m_list->viewport()->update();
+        break;
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonRelease:
+    case QEvent::MouseButtonDblClick: {
+        const auto *mouse = static_cast<QMouseEvent *>(event);
+        const QPoint pos = mouse->position().toPoint();
+        QListWidgetItem *item = m_list->itemAt(pos);
+        if (deckIdOf(item) == 0
+            || !DeckTileDelegate::menuButtonRect(m_list->visualItemRect(item)).contains(pos))
+            break;
+        // Sobre o ⋮: o clique não abre o deck; o menu abre ao soltar o botão
+        if (event->type() == QEvent::MouseButtonRelease && mouse->button() == Qt::LeftButton) {
+            QMenu menu(this);
+            fillDeckMenu(&menu, item, false);
+            const QRect button = DeckTileDelegate::menuButtonRect(m_list->visualItemRect(item));
+            runMenu(&menu, m_list->viewport()->mapToGlobal(button.bottomLeft()));
+        }
+        return true;
+    }
+    default:
+        break;
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
 void DeckListPage::activate(QListWidgetItem *item)
 {
     if (!item)
         return;
-    const qint64 deckId = item->data(DeckTileDelegate::DeckIdRole).toLongLong();
+    const qint64 deckId = deckIdOf(item);
     if (deckId == 0)
         createDeck();
     else
         emit deckOpened(deckId, false);
 }
 
-QString DeckListPage::nextDeckName() const
+QString DeckListPage::uniqueName(const QString &base) const
 {
     QSet<QString> names;
     for (const vx::domain::DeckSummary &deck : m_decks->listDecks())
         names.insert(deck.name);
-    const QString base = tr("Novo deck");
     QString name = base;
     for (int n = 2; names.contains(name); ++n)
         name = QStringLiteral("%1 %2").arg(base).arg(n);
@@ -116,7 +160,7 @@ QString DeckListPage::nextDeckName() const
 
 void DeckListPage::createDeck()
 {
-    const qint64 deckId = m_decks->createDeck(nextDeckName());
+    const qint64 deckId = m_decks->createDeck(uniqueName(tr("Novo deck")));
     if (deckId == 0) {
         emit statusMessage(tr("Não foi possível criar o deck: %1").arg(m_decks->lastError()));
         return;
@@ -127,14 +171,69 @@ void DeckListPage::createDeck()
 void DeckListPage::showContextMenu(const QPoint &pos)
 {
     QListWidgetItem *item = m_list->itemAt(pos);
-    if (!item || item->data(DeckTileDelegate::DeckIdRole).toLongLong() == 0)
+    if (deckIdOf(item) == 0)
         return;
     QMenu menu(this);
-    menu.addAction(tr("Abrir"), this, [this, item] { activate(item); });
-    menu.addAction(tr("Renomear…"), this, [this, item] { renameDeck(item); });
-    menu.addSeparator();
-    menu.addAction(tr("Excluir…"), this, [this, item] { deleteDeck(item); });
-    menu.exec(m_list->viewport()->mapToGlobal(pos));
+    fillDeckMenu(&menu, item, true);
+    runMenu(&menu, m_list->viewport()->mapToGlobal(pos));
+}
+
+void DeckListPage::fillDeckMenu(QMenu *menu, QListWidgetItem *item, bool full)
+{
+    // O item some no reload(); as ações guardam o id e procuram o item de novo
+    const qint64 deckId = deckIdOf(item);
+    auto withItem = [this, deckId](void (DeckListPage::*action)(QListWidgetItem *)) {
+        return [this, deckId, action] {
+            for (int row = 0; row < m_list->count(); ++row) {
+                if (deckIdOf(m_list->item(row)) == deckId) {
+                    (this->*action)(m_list->item(row));
+                    return;
+                }
+            }
+        };
+    };
+
+    if (full) {
+        menu->addAction(tr("Abrir"), this, withItem(&DeckListPage::activate));
+        menu->addAction(tr("Renomear…"), this, withItem(&DeckListPage::renameDeck));
+        menu->addSeparator();
+    }
+    const bool favorite = item->data(DeckTileDelegate::FavoriteRole).toBool();
+    menu->addAction(favorite ? tr("☆ Remover dos favoritos") : tr("★ Favoritar"), this,
+                    withItem(&DeckListPage::toggleFavorite));
+    menu->addAction(tr("Duplicar"), this, withItem(&DeckListPage::duplicateDeck));
+    menu->addSeparator();
+    menu->addAction(tr("Remover…"), this, withItem(&DeckListPage::deleteDeck));
+}
+
+void DeckListPage::runMenu(QMenu *menu, const QPoint &globalPos)
+{
+    if (m_menuRunner)
+        m_menuRunner(menu, globalPos);
+    else
+        menu->exec(globalPos);
+}
+
+void DeckListPage::toggleFavorite(QListWidgetItem *item)
+{
+    const bool favorite = !item->data(DeckTileDelegate::FavoriteRole).toBool();
+    if (!m_decks->setFavorite(deckIdOf(item), favorite)) {
+        emit statusMessage(tr("Não foi possível mudar o favorito: %1").arg(m_decks->lastError()));
+        return;
+    }
+    reload();
+}
+
+void DeckListPage::duplicateDeck(QListWidgetItem *item)
+{
+    const QString name = uniqueName(tr("%1 (cópia)").arg(item->text()));
+    const qint64 copyId = m_decks->duplicateDeck(deckIdOf(item), name);
+    if (copyId == 0) {
+        emit statusMessage(tr("Não foi possível duplicar o deck: %1").arg(m_decks->lastError()));
+        return;
+    }
+    reload();
+    emit statusMessage(tr("Deck \"%1\" criado.").arg(name));
 }
 
 void DeckListPage::renameDeck(QListWidgetItem *item)
@@ -145,7 +244,7 @@ void DeckListPage::renameDeck(QListWidgetItem *item)
                              .trimmed();
     if (!ok || name.isEmpty() || name == item->text())
         return;
-    if (!m_decks->renameDeck(item->data(DeckTileDelegate::DeckIdRole).toLongLong(), name)) {
+    if (!m_decks->renameDeck(deckIdOf(item), name)) {
         emit statusMessage(tr("Não foi possível renomear o deck: %1").arg(m_decks->lastError()));
         return;
     }
@@ -154,16 +253,23 @@ void DeckListPage::renameDeck(QListWidgetItem *item)
 
 void DeckListPage::deleteDeck(QListWidgetItem *item)
 {
-    const auto answer = QMessageBox::question(
-        this, tr("Excluir deck"),
-        tr("Excluir o deck \"%1\"? As cartas continuam na sua coleção; só o deck é apagado. "
-           "Isso não pode ser desfeito.")
-            .arg(item->text()),
-        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-    if (answer != QMessageBox::Yes)
+    const QString name = item->text();
+    bool confirmed = false;
+    if (m_confirmDelete) {
+        confirmed = m_confirmDelete(name);
+    } else {
+        confirmed = QMessageBox::question(
+                        this, tr("Remover deck"),
+                        tr("Remover o deck \"%1\"? As cartas continuam na sua coleção; só o deck é apagado. "
+                           "Isso não pode ser desfeito.")
+                            .arg(name),
+                        QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
+                    == QMessageBox::Yes;
+    }
+    if (!confirmed)
         return;
-    if (!m_decks->deleteDeck(item->data(DeckTileDelegate::DeckIdRole).toLongLong())) {
-        emit statusMessage(tr("Não foi possível excluir o deck: %1").arg(m_decks->lastError()));
+    if (!m_decks->deleteDeck(deckIdOf(item))) {
+        emit statusMessage(tr("Não foi possível remover o deck: %1").arg(m_decks->lastError()));
         return;
     }
     reload();

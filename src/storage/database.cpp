@@ -22,6 +22,7 @@ const QStringList kMigrations = {
     QStringLiteral(":/vx/storage/migrations/009_numeracao_oficial_pocket.sql"),
     QStringLiteral(":/vx/storage/migrations/010_simbolos_de_outras_fontes.sql"),
     QStringLiteral(":/vx/storage/migrations/011_decks.sql"),
+    QStringLiteral(":/vx/storage/migrations/012_deck_favorito.sql"),
 };
 
 void setError(QString *error, const QString &message)
