@@ -6,7 +6,11 @@ class QComboBox;
 class QLabel;
 class QListView;
 class QSortFilterProxyModel;
+class QStackedWidget;
 class QTimer;
+class QToolBar;
+
+class MainMenu;
 
 namespace vx::services {
 class CatalogSyncService;
@@ -19,8 +23,9 @@ class CardListModel;
 class ImageCache;
 }
 
-// Janela principal do VxCardBinder: grade com as cartas do catálogo,
-// filtrável por coleção.
+// Janela principal do VxCardBinder. Abre no menu principal, que leva à
+// "Coleção" (grade com as cartas do catálogo, filtrável por coleção) ou
+// ao "Deck".
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -36,6 +41,9 @@ public:
 public slots:
     void reloadCatalog();
     void showStatus(const QString &message);
+    void showMainMenu();
+    void showCollection();
+    void showDeck();
 
 signals:
     // Ids das cartas na tela (mais uma tela à frente), para buscar o detalhe
@@ -48,8 +56,15 @@ private:
     void rebuildSetFilter();
     void applySetFilter();
     void updateCount();
+    void updateNavigation();
+    QWidget *createDeckPage();
 
     vx::storage::CatalogRepository *m_repository;
+    QStackedWidget *m_pages;
+    MainMenu *m_mainMenu;
+    QWidget *m_deckPage;
+    QToolBar *m_navigationBar;
+    QToolBar *m_filterBar;
     vx::ui::CardListModel *m_model;
     QSortFilterProxyModel *m_proxy;
     QListView *m_view;
