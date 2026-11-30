@@ -13,6 +13,7 @@ class QTreeWidget;
 class QTreeWidgetItem;
 
 class MainMenu;
+class SourcesPage;
 
 namespace vx::services {
 class CatalogSyncService;
@@ -20,6 +21,7 @@ class CatalogSyncService;
 namespace vx::storage {
 class CatalogRepository;
 class CollectionRepository;
+class ImageRepository;
 }
 namespace vx::ui {
 class CardFilterProxy;
@@ -39,9 +41,11 @@ public:
                vx::storage::CollectionRepository *collection,
                vx::services::CatalogSyncService *sync,
                vx::ui::ImageCache *images,
+               vx::storage::ImageRepository *imageRecords,
                QWidget *parent = nullptr);
 
     vx::ui::CardListModel *model() const { return m_model; }
+    SourcesPage *sourcesPage() const { return m_sourcesPage; }
 
     // "2024-10-30" -> "10/2024"; sem data válida, "—".
     static QString formatReleaseMonth(const QString &isoDate);
@@ -52,6 +56,7 @@ public slots:
     void showMainMenu();
     void showCollection();
     void showDeck();
+    void showSources();
 
 signals:
     // Ids das cartas da coleção aberta, para buscar o detalhe (e com ele as
@@ -77,6 +82,7 @@ private:
     MainMenu *m_mainMenu;
     QSplitter *m_collectionPage;
     QWidget *m_deckPage;
+    SourcesPage *m_sourcesPage;
     QToolBar *m_navigationBar;
     vx::ui::CardListModel *m_model;
     vx::ui::CardFilterProxy *m_proxy;

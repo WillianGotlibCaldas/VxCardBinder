@@ -276,6 +276,32 @@ private slots:
         QCOMPARE(proxy.rowCount(), 0);
     }
 
+    void allSetsInSidebarOrder()
+    {
+        // Catálogo: X1 (2 cartas), depois X2; o menu lateral mostra X2 antes
+        vx::domain::CatalogEntry a = makeEntry(QStringLiteral("pt"), QStringLiteral("X1-001"));
+        vx::domain::CatalogEntry b = makeEntry(QStringLiteral("pt"), QStringLiteral("X1-002"));
+        vx::domain::CatalogEntry other = makeEntry(QStringLiteral("pt"), QStringLiteral("X2-001"));
+        other.card.setId = QStringLiteral("X2");
+        CardListModel model;
+        model.setEntries({a, b, other});
+
+        vx::ui::CardFilterProxy proxy;
+        proxy.setSourceModel(&model);
+        proxy.setSetOrder({QStringLiteral("X2"), QStringLiteral("X1")});
+        proxy.setSetId(vx::ui::CardFilterProxy::kAllSets);
+        QCOMPARE(proxy.rowCount(), 3);
+        auto id = [&](int row) { return proxy.index(row, 0).data(CardListModel::CardIdRole).toString(); };
+        QCOMPARE(id(0), QStringLiteral("X2-001"));
+        QCOMPARE(id(1), QStringLiteral("X1-001"));
+        QCOMPARE(id(2), QStringLiteral("X1-002"));
+
+        // Uma coleção só: ordem do catálogo
+        proxy.setSetId(QStringLiteral("X1"));
+        QCOMPARE(proxy.rowCount(), 2);
+        QCOMPARE(id(0), QStringLiteral("X1-001"));
+    }
+
     void tooltipShowsRarity()
     {
         vx::domain::CatalogEntry a = makeEntry(QStringLiteral("pt"), QStringLiteral("X1-001"));

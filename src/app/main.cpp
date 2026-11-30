@@ -1,4 +1,5 @@
 #include "main_window.h"
+#include "sources_page.h"
 
 #include "catalog_sources/pocket_database_client.h"
 #include "catalog_sources/pokemon_tcg_data_client.h"
@@ -76,7 +77,7 @@ int main(int argc, char *argv[])
     vx::catalog_sources::PokemonTcgDataClient pokemonTcg(&network);
     vx::services::PokemonTcgImageService pokemonTcgImages(&pokemonTcg, &repository);
 
-    MainWindow window(&repository, &collection, &sync, &images);
+    MainWindow window(&repository, &collection, &sync, &images, &imageRepository);
     QObject::connect(&pocketImport, &vx::services::PocketDatabaseImportService::catalogChanged,
                      &window, &MainWindow::reloadCatalog);
     QObject::connect(&pocketImport, &vx::services::PocketDatabaseImportService::statusChanged,
@@ -112,6 +113,13 @@ int main(int argc, char *argv[])
                      &pocketImages, &vx::services::PocketImagePackService::start);
     QObject::connect(&pocketImages, &vx::services::PocketImagePackService::finished,
                      &pokemonTcgImages, &vx::services::PokemonTcgImageService::start);
+    // "Atualizar" (Fontes de dados) roda a mesma sequência; o botão fica
+    // desligado até a última etapa (pokemontcg.io) terminar
+    SourcesPage *sourcesPage = window.sourcesPage();
+    QObject::connect(sourcesPage, &SourcesPage::updateRequested, &sync, &vx::services::CatalogSyncService::start);
+    QObject::connect(&pokemonTcgImages, &vx::services::PokemonTcgImageService::finished, sourcesPage,
+                     [sourcesPage] { sourcesPage->setUpdating(false); });
+    sourcesPage->setUpdating(true);
     QTimer::singleShot(0, &sync, &vx::services::CatalogSyncService::start);
 
     return app.exec();

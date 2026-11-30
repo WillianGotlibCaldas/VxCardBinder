@@ -368,6 +368,52 @@ bool CatalogRepository::saveExtraCardImages(const QString &source, const QList<E
     });
 }
 
+CatalogRepository::SourceStatistics CatalogRepository::sourceStatistics() const
+{
+    SourceStatistics stats;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    auto run = [&](const QString &sql, const std::function<void()> &row) {
+        if (!query.exec(sql)) {
+            fail(query.lastError().text());
+            return;
+        }
+        while (query.next())
+            row();
+    };
+    run(QStringLiteral("SELECT language, COUNT(*), MAX(fetched_at) FROM cards GROUP BY language"), [&] {
+        const QString language = query.value(0).toString();
+        stats.cardsByLanguage.insert(language, query.value(1).toInt());
+        stats.lastFetchByLanguage.insert(language, query.value(2).toString());
+    });
+    run(QStringLiteral("SELECT language, COUNT(*), MAX(fetched_at) FROM card_sets GROUP BY language"), [&] {
+        const QString language = query.value(0).toString();
+        stats.setsByLanguage.insert(language, query.value(1).toInt());
+        const QString last = query.value(2).toString();
+        if (last > stats.lastFetchByLanguage.value(language))
+            stats.lastFetchByLanguage.insert(language, last);
+    });
+    run(QStringLiteral("SELECT source, COUNT(*) FROM extra_card_images GROUP BY source"),
+        [&] { stats.extraImagesBySource.insert(query.value(0).toString(), query.value(1).toInt()); });
+    run(QStringLiteral("SELECT source, MAX(fetched_at) FROM source_documents GROUP BY source"),
+        [&] { stats.lastDocumentBySource.insert(query.value(0).toString(), query.value(1).toString()); });
+    return stats;
+}
+
+int CatalogRepository::countCardsWithoutAnyImage() const
+{
+    QSqlQuery query(m_db);
+    if (!query.exec(QStringLiteral(
+            "SELECT COUNT(*) FROM (SELECT c.id FROM cards c"
+            "  WHERE NOT EXISTS (SELECT 1 FROM extra_card_images e WHERE e.card_id = c.id)"
+            "  GROUP BY c.id HAVING MAX(c.image_url IS NOT NULL) = 0)"))
+        || !query.next()) {
+        fail(query.lastError().text());
+        return 0;
+    }
+    return query.value(0).toInt();
+}
+
 QList<domain::Card> CatalogRepository::cardsWithoutImage(const QString &setId, const QString &nameLanguage) const
 {
     QList<domain::Card> cards;

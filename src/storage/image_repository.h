@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDateTime>
+#include <QHash>
 #include <QList>
 #include <QSqlDatabase>
 #include <QString>
@@ -29,6 +30,9 @@ public:
 
     bool upsert(const ImageRecord &record);
     QList<ImageRecord> loadAll() const;
+    // Imagens de carta já na biblioteca (grade), por pasta da fonte e idioma:
+    // "tcgdex/pt-br", "pokemontcg/en", "pocketdb/en"
+    QHash<QString, int> countCardImagesBySource() const;
 
     QString lastError() const { return m_lastError; }
 

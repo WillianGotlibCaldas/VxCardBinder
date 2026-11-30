@@ -388,6 +388,10 @@ void ImageLibrary::finish(const Request &request, const QByteArray &bytes, bool 
 void ImageLibrary::startBackground()
 {
     m_backgroundEnabled = true;
+    // Nova rodada (abertura ou "Atualizar"): fila vazia é montada de novo,
+    // com as imagens que chegaram ao catálogo desde a última vez
+    if (m_background.isEmpty())
+        m_backgroundLoaded = false;
     pump();
 }
 

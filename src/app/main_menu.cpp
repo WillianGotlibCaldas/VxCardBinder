@@ -60,6 +60,13 @@ MainMenu::MainMenu(QWidget *parent)
     connect(collection, &QPushButton::clicked, this, &MainMenu::collectionRequested);
     connect(deck, &QPushButton::clicked, this, &MainMenu::deckRequested);
 
+    // Fontes de dados: link discreto abaixo das áreas
+    auto *sources = new QPushButton(tr("Fontes de dados"), this);
+    sources->setFlat(true);
+    sources->setCursor(Qt::PointingHandCursor);
+    sources->setToolTip(tr("De onde vêm as cartas, coleções e imagens"));
+    connect(sources, &QPushButton::clicked, this, &MainMenu::sourcesRequested);
+
     auto *entries = new QHBoxLayout;
     entries->setSpacing(32);
     entries->addStretch();
@@ -73,5 +80,6 @@ MainMenu::MainMenu(QWidget *parent)
     layout->addStretch();
     layout->addWidget(heading);
     layout->addLayout(entries);
+    layout->addWidget(sources, 0, Qt::AlignHCenter);
     layout->addStretch(2);
 }

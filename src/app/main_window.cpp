@@ -1,6 +1,7 @@
 #include "main_window.h"
 
 #include "main_menu.h"
+#include "sources_page.h"
 #include "services/catalog_sync_service.h"
 #include "storage/catalog_repository.h"
 #include "storage/collection_repository.h"
@@ -35,6 +36,7 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
                        vx::storage::CollectionRepository *collection,
                        vx::services::CatalogSyncService *sync,
                        vx::ui::ImageCache *images,
+                       vx::storage::ImageRepository *imageRecords,
                        QWidget *parent)
     : QMainWindow(parent)
     , m_repository(repository)
@@ -43,6 +45,7 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     , m_mainMenu(new MainMenu(this))
     , m_collectionPage(new QSplitter(Qt::Horizontal, this))
     , m_deckPage(nullptr)
+    , m_sourcesPage(new SourcesPage(repository, imageRecords, this))
     , m_navigationBar(nullptr)
     , m_model(new vx::ui::CardListModel(this))
     , m_proxy(new vx::ui::CardFilterProxy(this))
@@ -65,6 +68,7 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     m_navigationBar = addToolBar(tr("Navegação"));
     m_navigationBar->setMovable(false);
     m_navigationBar->addAction(tr("Menu principal"), this, &MainWindow::showMainMenu);
+    m_navigationBar->addAction(tr("Fontes de dados"), this, &MainWindow::showSources);
 
     // Menu lateral: lista única de coleções, com mês/ano de lançamento
     m_setTree->setColumnCount(2);
@@ -113,9 +117,11 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     m_pages->addWidget(m_mainMenu);
     m_pages->addWidget(m_collectionPage);
     m_pages->addWidget(m_deckPage);
+    m_pages->addWidget(m_sourcesPage);
     setCentralWidget(m_pages);
     connect(m_mainMenu, &MainMenu::collectionRequested, this, &MainWindow::showCollection);
     connect(m_mainMenu, &MainMenu::deckRequested, this, &MainWindow::showDeck);
+    connect(m_mainMenu, &MainMenu::sourcesRequested, this, &MainWindow::showSources);
 
     statusBar()->addPermanentWidget(m_countLabel);
 
@@ -168,6 +174,13 @@ void MainWindow::showCollection()
 void MainWindow::showDeck()
 {
     m_pages->setCurrentWidget(m_deckPage);
+    updateNavigation();
+}
+
+void MainWindow::showSources()
+{
+    m_sourcesPage->refresh(); // números do momento
+    m_pages->setCurrentWidget(m_sourcesPage);
     updateNavigation();
 }
 
@@ -253,9 +266,11 @@ void MainWindow::emitPriorityCards()
     if (m_pages->currentWidget() != m_collectionPage)
         return;
 
+    // Em "Todas" a lista é enorme: prioriza só o começo dela
+    constexpr int kMaxPriorityCards = 1000; // maior coleção tem ~430
     QStringList ids;
     QSet<QString> seen;
-    for (int row = 0; row < m_proxy->rowCount(); ++row) {
+    for (int row = 0; row < m_proxy->rowCount() && ids.size() < kMaxPriorityCards; ++row) {
         const QString id = m_proxy->index(row, 0).data(vx::ui::CardListModel::CardIdRole).toString();
         if (!seen.contains(id)) {
             seen.insert(id);
@@ -281,9 +296,19 @@ void MainWindow::rebuildSetTree()
     QSignalBlocker blocker(m_setTree);
     m_setTree->clear();
 
+    // "Todas" no topo: as cartas de todas as coleções, na ordem da lista
+    auto *all = new QTreeWidgetItem(m_setTree, {tr("Todas")});
+    all->setData(0, kSetIdRole, vx::ui::CardFilterProxy::kAllSets);
+    all->setToolTip(0, tr("Cartas de todas as coleções, da mais recente para a mais antiga"));
+    QFont allFont = all->font(0);
+    allFont.setBold(true);
+    all->setFont(0, allFont);
+
     // Lista única de coleções com cartas, da mais recente para a mais antiga
-    QTreeWidgetItem *toSelect = nullptr;
+    QTreeWidgetItem *toSelect = previous == vx::ui::CardFilterProxy::kAllSets ? all : nullptr;
+    QStringList setOrder;
     for (const vx::domain::CardSet &set : m_repository->loadDisplaySets()) {
+        setOrder << set.id;
         auto *item = new QTreeWidgetItem(m_setTree, {set.name, formatReleaseMonth(set.releaseDate)});
         item->setData(0, kSetIdRole, set.id);
         item->setToolTip(0, set.serieName.isEmpty() ? set.name : set.name + u"\n" + set.serieName);
@@ -292,9 +317,11 @@ void MainWindow::rebuildSetTree()
             toSelect = item;
     }
 
-    // Mantém a coleção aberta; na primeira vez, a mais recente (topo da lista)
+    m_proxy->setSetOrder(setOrder);
+
+    // Mantém a coleção aberta; na primeira vez, a mais recente (logo abaixo de "Todas")
     if (!toSelect)
-        toSelect = m_setTree->topLevelItem(0);
+        toSelect = m_setTree->topLevelItem(m_setTree->topLevelItemCount() > 1 ? 1 : 0);
 
     if (toSelect) {
         m_setTree->setCurrentItem(toSelect);
