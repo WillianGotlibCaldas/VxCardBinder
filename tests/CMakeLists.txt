@@ -7,6 +7,9 @@ function(vx_add_test name)
     add_test(NAME ${name} COMMAND ${name})
 endfunction()
 
+vx_add_test(tst_crash_log foundation/tst_crash_log.cpp)
+target_link_libraries(tst_crash_log PRIVATE vx_foundation)
+
 vx_add_test(tst_catalog_repository storage/tst_catalog_repository.cpp)
 target_link_libraries(tst_catalog_repository PRIVATE vx_storage)
 

@@ -52,4 +52,9 @@ QString imageLibraryDir()
     return ensureDir(cacheDir() + QStringLiteral("/library/images"));
 }
 
+QString crashLogDir()
+{
+    return ensureDir(cacheDir() + QStringLiteral("/crashes"));
+}
+
 } // namespace vx::foundation
