@@ -1,5 +1,6 @@
 #include "catalog_sources/pokemon_tcg_data_client.h"
 
+#include <QDate>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -16,6 +17,10 @@ namespace {
 
 const QString kBaseUrl =
     QStringLiteral("https://raw.githubusercontent.com/PokemonTCG/pokemon-tcg-data/master/cards/en/");
+const QString kSetsUrl =
+    QStringLiteral("https://raw.githubusercontent.com/PokemonTCG/pokemon-tcg-data/master/sets/en.json");
+// Diferença máxima de data para aceitar a ligação por id ou nome
+constexpr qint64 kMaxReleaseGapDays = 180;
 const QString kImageHost = QStringLiteral("https://images.pokemontcg.io/");
 const QString kScrydexHost = QStringLiteral("https://images.scrydex.com/pokemon/");
 
@@ -73,6 +78,86 @@ PokemonTcgDataClient::PokemonTcgDataClient(QNetworkAccessManager *network, QObje
     : QObject(parent)
     , m_network(network)
 {
+}
+
+void PokemonTcgDataClient::fetchSets(std::function<void(QByteArray, QString)> callback)
+{
+    QNetworkRequest request{QUrl(kSetsUrl)};
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("VxCardBinder"));
+    request.setTransferTimeout(60'000);
+    QNetworkReply *reply = m_network->get(request);
+    connect(reply, &QNetworkReply::finished, this, [reply, callback = std::move(callback)] {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            callback({}, reply->errorString());
+            return;
+        }
+        callback(reply->readAll(), {});
+    });
+}
+
+QString PokemonTcgDataClient::normalizeSetId(const QString &tcgdexSetId)
+{
+    // "sv08.5" -> "sv8pt5", "me02" -> "me2", "swsh12.5gg" -> "swsh12pt5gg"
+    static const QRegularExpression leadingZeros(QStringLiteral("(?<=[a-z])0+(?=\\d)"));
+    QString value = tcgdexSetId.toLower();
+    value.replace(u'.', QStringLiteral("pt"));
+    value.remove(leadingZeros);
+    return value;
+}
+
+QList<PokemonTcgDataClient::SetSymbolMatch>
+PokemonTcgDataClient::matchSetSymbols(const QByteArray &setsJson, const QList<domain::CardSet> &sets)
+{
+    struct SourceSet
+    {
+        QString id;
+        QString symbol;
+        QDate released;
+    };
+    QHash<QString, SourceSet> byId;
+    QHash<QString, QList<SourceSet>> byName;
+    for (const QJsonValue &value : QJsonDocument::fromJson(setsJson).array()) {
+        const QJsonObject item = value.toObject();
+        // URL base do símbolo, como a das cartas:
+        //   images.pokemontcg.io/sv8/symbol.png               -> .../sv8/symbol
+        //   images.scrydex.com/pokemon/me6-symbol/symbol      -> .../pokemon/me6-symbol (baixada em /small)
+        QString symbol = item.value(u"images").toObject().value(u"symbol").toString();
+        if (symbol.startsWith(kImageHost) && symbol.endsWith(u".png"))
+            symbol.chop(4);
+        else if (symbol.startsWith(kScrydexHost) && symbol.endsWith(u"/symbol"))
+            symbol.chop(7);
+        else
+            continue;
+        const SourceSet source{item.value(u"id").toString(), symbol,
+                               QDate::fromString(item.value(u"releaseDate").toString(), u"yyyy/MM/dd")};
+        byId.insert(source.id, source);
+        byName[normalizeName(item.value(u"name").toString())].append(source);
+    }
+
+    auto datesAgree = [](const QDate &a, const QDate &b) {
+        return !a.isValid() || !b.isValid() || qAbs(a.daysTo(b)) <= kMaxReleaseGapDays;
+    };
+
+    QList<SetSymbolMatch> matches;
+    for (const domain::CardSet &set : sets) {
+        const QDate released = QDate::fromString(set.releaseDate, Qt::ISODate);
+        // Mapa fixo: conferido à mão, vale sem checar a data
+        const auto mapped = byId.constFind(sourceSetIdFor(set.id));
+        if (mapped != byId.cend()) {
+            matches.append({set.id, mapped->symbol, mapped->id});
+            continue;
+        }
+        const auto sameId = byId.constFind(normalizeSetId(set.id));
+        if (sameId != byId.cend() && datesAgree(released, sameId->released)) {
+            matches.append({set.id, sameId->symbol, sameId->id});
+            continue;
+        }
+        const QList<SourceSet> sameName = byName.value(normalizeName(set.name));
+        if (sameName.size() == 1 && datesAgree(released, sameName.first().released))
+            matches.append({set.id, sameName.first().symbol, sameName.first().id});
+    }
+    return matches;
 }
 
 void PokemonTcgDataClient::fetchCards(const QString &sourceSetId,

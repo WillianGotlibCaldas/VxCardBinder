@@ -199,6 +199,9 @@ private slots:
         QCOMPARE(raritySymbol(QStringLiteral("Three Diamond")), (RaritySymbol{S::Diamond, 3, T::Silver}));
         QCOMPARE(raritySymbol(QStringLiteral("RR")), (RaritySymbol{S::Diamond, 4, T::Silver}));
         QCOMPARE(raritySymbol(QStringLiteral("Crown")), (RaritySymbol{S::Crown, 1, T::Gold}));
+        // 30th Celebration
+        QCOMPARE(raritySymbol(QStringLiteral("Pikachu Rare")), (RaritySymbol{S::PikachuBadge, 1, T::Gold}));
+        QVERIFY(vx::ui::raritySymbolWidth(raritySymbol(QStringLiteral("Pikachu Rare")), 10.0) > 10.0);
         // Sem símbolo: fica o texto
         QVERIFY(!raritySymbol(QStringLiteral("Promo")).isValid());
         QVERIFY(!raritySymbol(QStringLiteral("None")).isValid());

@@ -97,6 +97,8 @@ int main(int argc, char *argv[])
                      &window, &MainWindow::showStatus);
     QObject::connect(&pokemonTcgImages, &vx::services::PokemonTcgImageService::imagesFound,
                      &window, &MainWindow::reloadCatalog);
+    QObject::connect(&pokemonTcgImages, &vx::services::PokemonTcgImageService::setSymbolsFound,
+                     &window, &MainWindow::reloadCatalog);
     QObject::connect(&library, &vx::services::ImageLibrary::statusChanged,
                      &window, &MainWindow::showStatus);
     window.show();

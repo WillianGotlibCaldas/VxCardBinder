@@ -46,6 +46,22 @@ const QString kSetOrder = QStringLiteral(
 // Menu lateral: lista única, da coleção mais recente para a mais antiga
 const QString kSetNewestFirst = QStringLiteral("COALESCE(ds.release_date, '0000') DESC, ds.id");
 
+// Símbolo que pode ser baixado: tem URL e a biblioteca não o marcou como
+// indisponível
+const QString kUsableSymbol = QStringLiteral(
+    "%1.symbol_url IS NOT NULL AND NOT EXISTS (SELECT 1 FROM images i"
+    " WHERE i.source_url = %1.symbol_url AND i.quality = 'symbol' AND i.status = 'unavailable')");
+const QString kUsableSymbolSetIds =
+    QStringLiteral("SELECT u.id FROM card_sets u WHERE ") + kUsableSymbol.arg(QStringLiteral("u"));
+
+// Símbolo exibido (regra R1): o do idioma exibido, o de outro idioma do
+// catálogo, o de outra fonte (extra_set_images) e, por último, o que houver
+const QString kDisplaySymbol = QStringLiteral(
+    "COALESCE((SELECT x.symbol_url FROM set_ranked x WHERE x.id = ds.id AND ") + kUsableSymbol.arg(QStringLiteral("x"))
+    + QStringLiteral(" ORDER BY x.rank LIMIT 1),"
+                     " (SELECT e.symbol_url FROM extra_set_images e WHERE e.set_id = ds.id),"
+                     " ds.symbol_url)");
+
 } // namespace
 
 bool CatalogRepository::prepareWithPriority(QSqlQuery &query, const QString &sqlAfterCtes) const
@@ -368,6 +384,60 @@ bool CatalogRepository::saveExtraCardImages(const QString &source, const QList<E
     });
 }
 
+bool CatalogRepository::saveExtraSetImages(const QString &source, const QList<ExtraSetImage> &images)
+{
+    return inTransaction([&] {
+        QSqlQuery query(m_db);
+        query.prepare(QStringLiteral(
+            "INSERT INTO extra_set_images (set_id, source, symbol_url, source_set_id)"
+            " VALUES (:set_id, :source, :symbol_url, :source_set_id)"
+            " ON CONFLICT(set_id) DO UPDATE SET"
+            "   source = excluded.source, symbol_url = excluded.symbol_url,"
+            "   source_set_id = excluded.source_set_id, fetched_at = datetime('now')"));
+        for (const ExtraSetImage &image : images) {
+            query.bindValue(QStringLiteral(":set_id"), image.setId);
+            query.bindValue(QStringLiteral(":source"), source);
+            query.bindValue(QStringLiteral(":symbol_url"), image.symbolUrl);
+            query.bindValue(QStringLiteral(":source_set_id"), nullIfEmpty(image.sourceSetId));
+            if (!query.exec())
+                return fail(query.lastError().text());
+        }
+        return true;
+    });
+}
+
+QList<domain::CardSet> CatalogRepository::setsWithoutSymbol(const QString &nameLanguage) const
+{
+    QList<domain::CardSet> sets;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    query.prepare(QStringLiteral(
+        "SELECT s.id,"
+        "       COALESCE(MAX(CASE WHEN s.language = :language THEN s.name END), MAX(s.name)),"
+        "       MAX(s.serie_id),"
+        "       COALESCE(MAX(CASE WHEN s.language = :language THEN s.release_date END), MAX(s.release_date))"
+        " FROM card_sets s"
+        " WHERE EXISTS (SELECT 1 FROM cards c WHERE c.set_id = s.id)"
+        "   AND NOT EXISTS (SELECT 1 FROM extra_set_images e WHERE e.set_id = s.id)"
+        "   AND s.id NOT IN (") + kUsableSymbolSetIds + QStringLiteral(")"
+        " GROUP BY s.id"
+        " ORDER BY s.id"));
+    query.bindValue(QStringLiteral(":language"), nameLanguage);
+    if (!query.exec()) {
+        fail(query.lastError().text());
+        return sets;
+    }
+    while (query.next()) {
+        domain::CardSet set;
+        set.id = query.value(0).toString();
+        set.name = query.value(1).toString();
+        set.serieId = query.value(2).toString();
+        set.releaseDate = query.value(3).toString();
+        sets << set;
+    }
+    return sets;
+}
+
 CatalogRepository::SourceStatistics CatalogRepository::sourceStatistics() const
 {
     SourceStatistics stats;
@@ -593,8 +663,8 @@ QList<domain::CardSet> CatalogRepository::loadDisplaySets() const
     QSqlQuery query(m_db);
     query.setForwardOnly(true);
     const bool prepared = prepareWithPriority(query, QStringLiteral(
-        "SELECT ds.language, ds.id, ds.name, ds.serie_id, ds.serie_name, ds.release_date, ds.logo_url,"
-        "       ds.symbol_url, ds.card_count_total, ds.card_count_official, ds.position"
+        "SELECT ds.language, ds.id, ds.name, ds.serie_id, ds.serie_name, ds.release_date, ds.logo_url, ")
+        + kDisplaySymbol + QStringLiteral(", ds.card_count_total, ds.card_count_official, ds.position"
         " FROM ordered_set ds"
         " WHERE EXISTS (SELECT 1 FROM cards c JOIN prio p ON p.language = c.language WHERE c.set_id = ds.id)"
         " ORDER BY ") + kSetNewestFirst);

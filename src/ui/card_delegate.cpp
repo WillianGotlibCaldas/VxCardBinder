@@ -201,18 +201,14 @@ void CardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, 
     }
     x += tagWidth + gap;
 
-    // Sem ícone conhecido: texto (carregando, sem raridade ou nome da fonte)
+    // Sem ícone conhecido: texto (carregando ou nome da fonte). Carta sem
+    // raridade fica sem nada no lugar do ícone.
     const int rarityRoom = qMax(0, counter.minus.left() - 6 - x);
+    const bool noRarity = loaded && (rarityName.isEmpty() || rarityName == u"None");
     if (symbol.isValid()) {
         paintRaritySymbol(painter, QPointF(x, footer.center().y() - symbolSize / 2.0 + 0.5), symbolSize, symbol);
-    } else {
-        QString rarityText;
-        if (!loaded)
-            rarityText = tr("...");
-        else if (rarityName.isEmpty() || rarityName == u"None")
-            rarityText = tr("Sem raridade");
-        else
-            rarityText = rarityName;
+    } else if (!noRarity) {
+        QString rarityText = loaded ? rarityName : tr("...");
         rarityText = option.fontMetrics.elidedText(rarityText, Qt::ElideRight, rarityRoom);
         painter->setFont(option.font);
         painter->setPen(palette.text().color());

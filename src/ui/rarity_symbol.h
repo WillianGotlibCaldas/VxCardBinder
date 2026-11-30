@@ -11,7 +11,9 @@ namespace vx::ui {
 // seguindo a convenção das cartas: círculo, losango, estrelas e coroa.
 struct RaritySymbol
 {
-    enum class Shape { None, Circle, Diamond, Star, ShinyStar, Crown };
+    // PikachuBadge: "Pikachu Rare" (30th Celebration). Na carta é um selo
+    // amarelo com "XX/30"; aqui, selo amarelo com um raio, legível no rodapé.
+    enum class Shape { None, Circle, Diamond, Star, ShinyStar, Crown, PikachuBadge };
     enum class Tone { Black, Silver, Gold };
 
     Shape shape = Shape::None;

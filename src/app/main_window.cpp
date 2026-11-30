@@ -14,8 +14,10 @@
 #include <QDate>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QIcon>
 #include <QLabel>
 #include <QListView>
+#include <QPainter>
 #include <QSet>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -29,6 +31,8 @@
 namespace {
 
 constexpr int kSetIdRole = Qt::UserRole + 1;
+constexpr int kSetSymbolRole = Qt::UserRole + 2; // CardSet::symbolUrl
+constexpr int kSetIconSize = 20;
 
 } // namespace
 
@@ -41,6 +45,7 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     : QMainWindow(parent)
     , m_repository(repository)
     , m_collection(collection)
+    , m_images(images)
     , m_pages(new QStackedWidget(this))
     , m_mainMenu(new MainMenu(this))
     , m_collectionPage(new QSplitter(Qt::Horizontal, this))
@@ -80,6 +85,9 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     m_setTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_setTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     m_setTree->setMinimumWidth(240);
+    m_setTree->setIconSize(QSize(kSetIconSize, kSetIconSize));
+    // Símbolo da coleção à esquerda do nome; chega da biblioteca de imagens
+    connect(images, &vx::ui::ImageCache::setSymbolReady, this, &MainWindow::refreshSetIcons);
     connect(m_setTree, &QTreeWidget::currentItemChanged, this,
             [this](QTreeWidgetItem *current) { selectSet(current); });
 
@@ -299,6 +307,7 @@ void MainWindow::rebuildSetTree()
     // "Todas" no topo: as cartas de todas as coleções, na ordem da lista
     auto *all = new QTreeWidgetItem(m_setTree, {tr("Todas")});
     all->setData(0, kSetIdRole, vx::ui::CardFilterProxy::kAllSets);
+    applySetIcon(all);
     all->setToolTip(0, tr("Cartas de todas as coleções, da mais recente para a mais antiga"));
     QFont allFont = all->font(0);
     allFont.setBold(true);
@@ -311,6 +320,8 @@ void MainWindow::rebuildSetTree()
         setOrder << set.id;
         auto *item = new QTreeWidgetItem(m_setTree, {set.name, formatReleaseMonth(set.releaseDate)});
         item->setData(0, kSetIdRole, set.id);
+        item->setData(0, kSetSymbolRole, set.symbolUrl);
+        applySetIcon(item);
         item->setToolTip(0, set.serieName.isEmpty() ? set.name : set.name + u"\n" + set.serieName);
         item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
         if (set.id == previous)
@@ -329,6 +340,31 @@ void MainWindow::rebuildSetTree()
     }
     blocker.unblock();
     selectSet(toSelect);
+}
+
+void MainWindow::applySetIcon(QTreeWidgetItem *item)
+{
+    // Coleção sem símbolo (ou ainda baixando): espaço vazio, para os nomes
+    // ficarem alinhados
+    QPixmap icon(kSetIconSize, kSetIconSize);
+    icon.fill(Qt::transparent);
+    const QString symbolUrl = item->data(0, kSetSymbolRole).toString();
+    const QPixmap symbol = symbolUrl.isEmpty() ? QPixmap() : m_images->setSymbol(symbolUrl);
+    if (!symbol.isNull()) {
+        const QPixmap scaled = symbol.scaled(icon.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        QPainter painter(&icon);
+        painter.drawPixmap((icon.width() - scaled.width()) / 2, (icon.height() - scaled.height()) / 2, scaled);
+    }
+    item->setIcon(0, QIcon(icon));
+}
+
+void MainWindow::refreshSetIcons(const QString &symbolUrl)
+{
+    for (int i = 0; i < m_setTree->topLevelItemCount(); ++i) {
+        QTreeWidgetItem *item = m_setTree->topLevelItem(i);
+        if (item->data(0, kSetSymbolRole).toString() == symbolUrl)
+            applySetIcon(item);
+    }
 }
 
 void MainWindow::selectSet(QTreeWidgetItem *item)

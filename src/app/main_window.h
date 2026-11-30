@@ -68,6 +68,8 @@ private:
     void emitPriorityCards();
     void rebuildSetTree();
     void selectSet(QTreeWidgetItem *item);
+    void applySetIcon(QTreeWidgetItem *item);
+    void refreshSetIcons(const QString &symbolUrl);
     void applySetFilter(const QString &setId);
     void updateCount();
     void updateNavigation();
@@ -77,6 +79,7 @@ private:
 
     vx::storage::CatalogRepository *m_repository;
     vx::storage::CollectionRepository *m_collection;
+    vx::ui::ImageCache *m_images;
     QButtonGroup *m_ownershipButtons = nullptr;
     QStackedWidget *m_pages;
     MainMenu *m_mainMenu;

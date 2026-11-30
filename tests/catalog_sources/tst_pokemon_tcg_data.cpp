@@ -88,8 +88,65 @@ private slots:
         QCOMPARE(matches.at(1).imageUrl, QStringLiteral("https://images.scrydex.com/pokemon/me55c-4"));
     }
 
+    void setSymbols()
+    {
+        auto source = [](const QString &id, const QString &name, const QString &date, const QString &symbol) {
+            return QStringLiteral("{\"id\":\"%1\",\"name\":\"%2\",\"releaseDate\":\"%3\",\"images\":{\"symbol\":\"%4\"}}")
+                .arg(id, name, date, symbol);
+        };
+        const QStringList items = {
+            source(QStringLiteral("sv8pt5"), QStringLiteral("Prismatic Evolutions"), QStringLiteral("2025/01/17"),
+                   QStringLiteral("https://images.pokemontcg.io/sv8pt5/symbol.png")),
+            source(QStringLiteral("me6"), QStringLiteral("Delta Reign"), QStringLiteral("2026/11/06"),
+                   QStringLiteral("https://images.scrydex.com/pokemon/me6-symbol/symbol")),
+            source(QStringLiteral("mcd11"), QStringLiteral("McDonald's Collection 2011"), QStringLiteral("2011/06/17"),
+                   QStringLiteral("https://images.pokemontcg.io/mcd11/symbol.png")),
+            source(QStringLiteral("me55c"), QStringLiteral("30th Celebration: Classic Collection"),
+                   QStringLiteral("2026/09/16"), QStringLiteral("https://images.scrydex.com/pokemon/me55c-symbol/symbol")),
+            source(QStringLiteral("x9"), QStringLiteral("Nome Igual"), QStringLiteral("2010/01/01"),
+                   QStringLiteral("https://images.pokemontcg.io/x9/symbol.png")),
+            source(QStringLiteral("y9"), QStringLiteral("Data Longe"), QStringLiteral("2001/01/01"),
+                   QStringLiteral("https://images.pokemontcg.io/y9/symbol.png")),
+        };
+        const QByteArray json = (u'[' + items.join(u',') + u']').toUtf8();
+
+        auto set = [](const QString &id, const QString &name, const QString &date) {
+            vx::domain::CardSet s;
+            s.id = id;
+            s.name = name;
+            s.releaseDate = date;
+            return s;
+        };
+        const QList<vx::domain::CardSet> sets = {
+            set(QStringLiteral("sv08.5"), QStringLiteral("Prismatic Evolutions"), QStringLiteral("2025-01-17")), // id
+            set(QStringLiteral("me06"), QStringLiteral("Reinado Delta"), QStringLiteral("2026-11-06")),          // id
+            set(QStringLiteral("2011bw"), QStringLiteral("McDonald's Collection 2011"), QStringLiteral("2011-06-17")),
+            set(QStringLiteral("30th-c"), QStringLiteral("Outro nome"), QString()),                  // mapa fixo
+            set(QStringLiteral("x1"), QStringLiteral("Nome Igual"), QStringLiteral("2010-01-01")),  // nome
+            set(QStringLiteral("y9"), QStringLiteral("Data Longe"), QStringLiteral("2020-01-01")),  // data não bate
+            set(QStringLiteral("A1"), QStringLiteral("Genetic Apex"), QStringLiteral("2024-10-30")), // sem par
+        };
+
+        const auto matches = PokemonTcgDataClient::matchSetSymbols(json, sets);
+        QCOMPARE(matches.size(), 5);
+        QCOMPARE(matches.at(0).setId, QStringLiteral("sv08.5"));
+        QCOMPARE(matches.at(0).symbolUrl, QStringLiteral("https://images.pokemontcg.io/sv8pt5/symbol"));
+        QCOMPARE(matches.at(0).sourceSetId, QStringLiteral("sv8pt5"));
+        // scrydex: a biblioteca baixa em /small
+        QCOMPARE(matches.at(1).symbolUrl, QStringLiteral("https://images.scrydex.com/pokemon/me6-symbol"));
+        QCOMPARE(matches.at(2).sourceSetId, QStringLiteral("mcd11"));
+        QCOMPARE(matches.at(3).sourceSetId, QStringLiteral("me55c"));
+        QCOMPARE(matches.at(4).setId, QStringLiteral("x1"));
+        QCOMPARE(matches.at(4).sourceSetId, QStringLiteral("x9"));
+
+        QCOMPARE(PokemonTcgDataClient::normalizeSetId(QStringLiteral("sv08.5")), QStringLiteral("sv8pt5"));
+        QCOMPARE(PokemonTcgDataClient::normalizeSetId(QStringLiteral("swsh12.5gg")), QStringLiteral("swsh12pt5gg"));
+        QCOMPARE(PokemonTcgDataClient::normalizeSetId(QStringLiteral("base1")), QStringLiteral("base1"));
+    }
+
     void invalidJson()
     {
+        QVERIFY(PokemonTcgDataClient::matchSetSymbols("{}", {}).isEmpty());
         QVERIFY(PokemonTcgDataClient::matchImages("{}", {card(QStringLiteral("a"), QStringLiteral("1"),
                                                               QStringLiteral("b"))})
                     .isEmpty());
