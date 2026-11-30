@@ -13,6 +13,8 @@ class QToolBar;
 class QTreeWidget;
 class QTreeWidgetItem;
 
+class DeckEditorPage;
+class DeckListPage;
 class MainMenu;
 class SourcesPage;
 
@@ -22,6 +24,7 @@ class CatalogSyncService;
 namespace vx::storage {
 class CatalogRepository;
 class CollectionRepository;
+class DeckRepository;
 class ImageRepository;
 }
 namespace vx::ui {
@@ -47,6 +50,7 @@ class MainWindow : public QMainWindow
 public:
     MainWindow(vx::storage::CatalogRepository *repository,
                vx::storage::CollectionRepository *collection,
+               vx::storage::DeckRepository *decks,
                vx::services::CatalogSyncService *sync,
                vx::ui::ImageCache *images,
                vx::storage::ImageRepository *imageRecords,
@@ -66,7 +70,9 @@ public slots:
     void showCollection();
     // Coleção em modo de edição: a biblioteca de cartas
     void showLibrary();
+    // Decks: lista com "Criar Deck"; abrir um deck leva ao editor
     void showDeck();
+    void openDeck(qint64 deckId, bool created);
     void showSources();
 
 signals:
@@ -84,7 +90,8 @@ private:
     void applySetFilter(const QString &setId);
     void updateCount();
     void updateNavigation();
-    QWidget *createDeckPage();
+    // Saindo do editor de deck: salva o que estiver pendente
+    void leaveDeckEditor();
     // Barra acima das cartas: botão à esquerda, título, visualização à direita
     QWidget *createCollectionBar();
     // Troca entre "Minha coleção" (false) e a biblioteca (true)
@@ -113,7 +120,8 @@ private:
     QStackedWidget *m_pages;
     MainMenu *m_mainMenu;
     QSplitter *m_collectionPage;
-    QWidget *m_deckPage;
+    DeckListPage *m_deckListPage = nullptr;
+    DeckEditorPage *m_deckEditorPage = nullptr;
     SourcesPage *m_sourcesPage;
     QToolBar *m_navigationBar;
     vx::ui::CardListModel *m_model;

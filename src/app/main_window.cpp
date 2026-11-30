@@ -1,5 +1,7 @@
 #include "main_window.h"
 
+#include "deck_editor_page.h"
+#include "deck_list_page.h"
 #include "main_menu.h"
 #include "sources_page.h"
 #include "services/catalog_sync_service.h"
@@ -44,6 +46,7 @@ constexpr int kSetIconSize = 20;
 
 MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
                        vx::storage::CollectionRepository *collection,
+                       vx::storage::DeckRepository *decks,
                        vx::services::CatalogSyncService *sync,
                        vx::ui::ImageCache *images,
                        vx::storage::ImageRepository *imageRecords,
@@ -55,7 +58,6 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     , m_pages(new QStackedWidget(this))
     , m_mainMenu(new MainMenu(this))
     , m_collectionPage(new QSplitter(Qt::Horizontal, this))
-    , m_deckPage(nullptr)
     , m_sourcesPage(new SourcesPage(repository, imageRecords, this))
     , m_navigationBar(nullptr)
     , m_model(new vx::ui::CardListModel(this))
@@ -127,11 +129,19 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     m_collectionPage->setChildrenCollapsible(false);
     m_collectionPage->setSizes({320, 960});
 
-    // Páginas: menu principal, Coleção (menu lateral + grade) e Deck
-    m_deckPage = createDeckPage();
+    // Decks: lista de decks e editor, sobre o mesmo catálogo da Coleção
+    m_deckListPage = new DeckListPage(decks, m_model, images, this);
+    m_deckEditorPage = new DeckEditorPage(decks, m_model, images, this);
+    connect(m_deckListPage, &DeckListPage::deckOpened, this, &MainWindow::openDeck);
+    connect(m_deckListPage, &DeckListPage::statusMessage, this, &MainWindow::showStatus);
+    connect(m_deckEditorPage, &DeckEditorPage::backRequested, this, &MainWindow::showDeck);
+    connect(m_deckEditorPage, &DeckEditorPage::statusMessage, this, &MainWindow::showStatus);
+
+    // Páginas: menu principal, Coleção (menu lateral + grade), Decks e editor
     m_pages->addWidget(m_mainMenu);
     m_pages->addWidget(m_collectionPage);
-    m_pages->addWidget(m_deckPage);
+    m_pages->addWidget(m_deckListPage);
+    m_pages->addWidget(m_deckEditorPage);
     m_pages->addWidget(m_sourcesPage);
     setCentralWidget(m_pages);
     connect(m_mainMenu, &MainMenu::collectionRequested, this, &MainWindow::showCollection);
@@ -176,6 +186,7 @@ void MainWindow::showStatus(const QString &message)
 
 void MainWindow::showMainMenu()
 {
+    leaveDeckEditor();
     m_pages->setCurrentWidget(m_mainMenu);
     updateNavigation();
 }
@@ -242,12 +253,28 @@ void MainWindow::updateSetVisibility()
 
 void MainWindow::showDeck()
 {
-    m_pages->setCurrentWidget(m_deckPage);
+    leaveDeckEditor();
+    m_deckListPage->reload();
+    m_pages->setCurrentWidget(m_deckListPage);
     updateNavigation();
+}
+
+void MainWindow::openDeck(qint64 deckId, bool created)
+{
+    m_deckEditorPage->openDeck(deckId, created);
+    m_pages->setCurrentWidget(m_deckEditorPage);
+    updateNavigation();
+}
+
+void MainWindow::leaveDeckEditor()
+{
+    if (m_deckEditorPage && m_pages->currentWidget() == m_deckEditorPage)
+        m_deckEditorPage->saveNow();
 }
 
 void MainWindow::showSources()
 {
+    leaveDeckEditor();
     m_sourcesPage->refresh(); // números do momento
     m_pages->setCurrentWidget(m_sourcesPage);
     updateNavigation();
@@ -260,27 +287,6 @@ void MainWindow::updateNavigation()
     m_countLabel->setVisible(current == m_collectionPage);
 }
 
-QWidget *MainWindow::createDeckPage()
-{
-    // Página provisória: a montagem de decks ainda não existe
-    auto *page = new QWidget(this);
-    auto *title = new QLabel(tr("Decks"), page);
-    QFont titleFont = title->font();
-    titleFont.setPointSize(titleFont.pointSize() + 10);
-    titleFont.setBold(true);
-    title->setFont(titleFont);
-    title->setAlignment(Qt::AlignCenter);
-
-    auto *message = new QLabel(tr("A montagem de decks chega em breve."), page);
-    message->setAlignment(Qt::AlignCenter);
-
-    auto *layout = new QVBoxLayout(page);
-    layout->addStretch();
-    layout->addWidget(title);
-    layout->addWidget(message);
-    layout->addStretch();
-    return page;
-}
 
 QWidget *MainWindow::createCollectionBar()
 {

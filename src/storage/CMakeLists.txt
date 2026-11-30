@@ -9,6 +9,8 @@ add_library(vx_storage STATIC
     image_repository.cpp
     collection_repository.h
     collection_repository.cpp
+    deck_repository.h
+    deck_repository.cpp
 )
 target_include_directories(vx_storage PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(vx_storage PUBLIC vx_domain Qt6::Core Qt6::Sql)
@@ -28,4 +30,5 @@ qt_add_resources(vx_storage "vx_storage_migrations"
         migrations/008_imagens_de_outras_fontes.sql
         migrations/009_numeracao_oficial_pocket.sql
         migrations/010_simbolos_de_outras_fontes.sql
+        migrations/011_decks.sql
 )

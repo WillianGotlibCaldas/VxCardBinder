@@ -13,6 +13,18 @@ target_link_libraries(tst_crash_log PRIVATE vx_foundation)
 vx_add_test(tst_catalog_repository storage/tst_catalog_repository.cpp)
 target_link_libraries(tst_catalog_repository PRIVATE vx_storage)
 
+# Decks: regras do domínio, estado do editor e repositório
+vx_add_test(tst_deck_repository storage/tst_deck_repository.cpp)
+target_link_libraries(tst_deck_repository PRIVATE vx_storage vx_ui)
+
+# Telas de Decks (lista + editor), compiladas direto das fontes do app
+vx_add_test(tst_deck_pages app/tst_deck_pages.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/deck_list_page.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/deck_editor_page.cpp)
+target_include_directories(tst_deck_pages PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_deck_pages PRIVATE vx_storage vx_services vx_ui Qt6::Widgets Qt6::Network)
+set_tests_properties(tst_deck_pages PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 vx_add_test(tst_tcgdex_parser catalog_sources/tst_tcgdex_parser.cpp)
 target_link_libraries(tst_tcgdex_parser PRIVATE vx_catalog_sources)
 

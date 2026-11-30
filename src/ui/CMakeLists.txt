@@ -11,6 +11,12 @@ add_library(vx_ui STATIC
     card_filter_proxy.cpp
     card_list_model.h
     card_list_model.cpp
+    deck_card_proxy.h
+    deck_card_proxy.cpp
+    deck_contents.h
+    deck_contents.cpp
+    deck_tile_delegate.h
+    deck_tile_delegate.cpp
     image_cache.h
     image_cache.cpp
     rarity_symbol.h

@@ -1,0 +1,43 @@
+#pragma once
+
+#include "domain/deck.h"
+
+#include <QList>
+#include <QSqlDatabase>
+#include <QString>
+#include <QStringList>
+
+namespace vx::storage {
+
+// Decks do usuário (tabelas decks e deck_cards) e o tipo de cada carta do
+// catálogo para montar as estatísticas do deck.
+class DeckRepository
+{
+public:
+    explicit DeckRepository(QSqlDatabase db);
+
+    // Mais recentes primeiro
+    QList<domain::DeckSummary> listDecks() const;
+    // Id do deck novo; 0 em caso de erro
+    qint64 createDeck(const QString &name);
+    bool renameDeck(qint64 deckId, const QString &name);
+    bool deleteDeck(qint64 deckId);
+
+    // Cartas do deck e a ordem em que entraram (ownedKey)
+    domain::DeckQuantities loadCards(qint64 deckId, QStringList *order = nullptr) const;
+    // Substitui as cartas do deck. `order` diz a ordem em que as cartas
+    // entraram (ownedKey); a primeira vira a capa do deck.
+    bool saveCards(qint64 deckId, const domain::DeckQuantities &cards, const QStringList &order);
+
+    // Tipo de cada carta do catálogo (Pokémon, Treinador, Estádio, Energia,
+    // ACE SPEC), juntando todos os idiomas: o primeiro que souber a categoria.
+    domain::DeckCardTypes loadCardTypes() const;
+
+    QString lastError() const { return m_lastError; }
+
+private:
+    QSqlDatabase m_db;
+    mutable QString m_lastError;
+};
+
+} // namespace vx::storage

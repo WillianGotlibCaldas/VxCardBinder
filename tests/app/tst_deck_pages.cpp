@@ -1,0 +1,263 @@
+// Telas de Decks de ponta a ponta, sem janela visível: lista com "Criar Deck",
+// editor com a coleção embaixo, o deck em cima e as estatísticas.
+// Com VX_DECK_SHOTS=<pasta>, salva imagens das telas nessa pasta.
+
+#include "deck_editor_page.h"
+#include "deck_list_page.h"
+
+#include "domain/catalog.h"
+#include "services/image_library.h"
+#include "storage/catalog_repository.h"
+#include "storage/database.h"
+#include "storage/deck_repository.h"
+#include "storage/image_repository.h"
+#include "ui/card_list_model.h"
+#include "ui/deck_tile_delegate.h"
+#include "ui/image_cache.h"
+
+#include <QLabel>
+#include <QListView>
+#include <QListWidget>
+#include <QNetworkAccessManager>
+#include <QSignalSpy>
+#include <QSqlQuery>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include <memory>
+
+using namespace vx;
+
+namespace {
+
+struct FakeCard
+{
+    const char *id;
+    const char *name;
+    const char *category;
+    const char *rarity;
+    const char *json;
+    int owned;
+};
+
+// Coleção pequena: 5 Pikachu, 1 Estádio, 2 ACE SPEC diferentes, 12 Energias
+const FakeCard kCards[] = {
+    {"sv1-1", "Pikachu", "Pokémon", "Comum", "{}", 5},
+    {"sv1-2", "Raichu", "Pokémon", "Rara", "{}", 0},
+    {"sv1-3", "Arena de Batalha", "Treinador", "Incomum", "{\"trainerType\":\"Estádio\"}", 1},
+    {"sv1-4", "Bola Mestra", "Treinador", "ACE SPEC Raro", "{\"trainerType\":\"Item\"}", 1},
+    {"sv1-5", "Capa de Herói", "Treinador", "ACE SPEC Raro", "{\"trainerType\":\"Ferramenta\"}", 1},
+    {"sv1-6", "Energia de Raio", "Energia", "Comum", "{\"energyType\":\"Normal\"}", 12},
+};
+
+} // namespace
+
+class TestDeckPages : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void initTestCase()
+    {
+        QString error;
+        QVERIFY2(m_db.open(QStringLiteral(":memory:"), &error), qPrintable(error));
+        QVERIFY(m_library.isValid());
+
+        m_catalog = std::make_unique<storage::CatalogRepository>(m_db.connection());
+        domain::CardSet set;
+        set.language = QStringLiteral("pt");
+        set.id = QStringLiteral("sv1");
+        set.name = QStringLiteral("Escarlate e Violeta");
+        set.officialCount = 198;
+        QVERIFY(m_catalog->upsertSets({set}));
+
+        QList<domain::CatalogEntry> entries;
+        domain::OwnedQuantities owned;
+        for (const FakeCard &fake : kCards) {
+            QSqlQuery query(m_db.connection());
+            query.prepare(QStringLiteral(
+                "INSERT INTO cards (language, id, set_id, local_id, name, category, rarity, source_json)"
+                " VALUES ('pt', ?, 'sv1', ?, ?, ?, ?, ?)"));
+            const QString id = QString::fromUtf8(fake.id);
+            query.addBindValue(id);
+            query.addBindValue(id.section(u'-', 1));
+            query.addBindValue(QString::fromUtf8(fake.name));
+            query.addBindValue(QString::fromUtf8(fake.category));
+            query.addBindValue(QString::fromUtf8(fake.rarity));
+            query.addBindValue(QString::fromUtf8(fake.json));
+            QVERIFY(query.exec());
+
+            domain::CatalogEntry entry;
+            entry.card.language = QStringLiteral("pt");
+            entry.card.id = id;
+            entry.card.setId = set.id;
+            entry.card.localId = id.section(u'-', 1);
+            entry.card.name = QString::fromUtf8(fake.name);
+            entry.card.rarity = QString::fromUtf8(fake.rarity);
+            entry.card.detailsLoaded = true;
+            entry.card.variants = domain::VariantNormal;
+            entry.setName = set.name;
+            entry.setOfficialCount = set.officialCount;
+            entries << entry;
+            if (fake.owned > 0)
+                owned.insert(domain::ownedKey(id, domain::VariantNormal), fake.owned);
+        }
+        m_model.setEntries(entries);
+        m_model.setQuantities(owned);
+
+        m_imageRecords = std::make_unique<storage::ImageRepository>(m_db.connection());
+        m_imageLibrary = std::make_unique<services::ImageLibrary>(&m_network, m_imageRecords.get(), m_catalog.get(),
+                                                                  m_library.path(), QStringLiteral("en"));
+        m_images = std::make_unique<ui::ImageCache>(m_imageLibrary.get());
+        m_decks = std::make_unique<storage::DeckRepository>(m_db.connection());
+    }
+
+    void cleanupTestCase()
+    {
+        m_images.reset();
+        m_imageLibrary.reset();
+        m_db.close();
+    }
+
+    void createDeckFromList()
+    {
+        DeckListPage page(m_decks.get(), &m_model, m_images.get());
+        page.resize(1280, 800);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        page.reload();
+
+        auto *list = page.findChild<QListWidget *>();
+        QVERIFY(list);
+        QCOMPARE(list->count(), 1); // só "Criar Deck"
+        shot(&page, QStringLiteral("1-lista-vazia"));
+
+        QSignalSpy opened(&page, &DeckListPage::deckOpened);
+        const QRect tile = list->visualItemRect(list->item(0));
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, tile.center());
+        QCOMPARE(opened.count(), 1);
+        m_deckId = opened.first().at(0).toLongLong();
+        QVERIFY(opened.first().at(1).toBool());
+        QCOMPARE(m_decks->listDecks().first().name, QStringLiteral("Novo deck"));
+    }
+
+    void buildDeckAndCountStats()
+    {
+        QVERIFY(m_deckId > 0);
+        DeckEditorPage page(m_decks.get(), &m_model, m_images.get());
+        page.resize(1280, 860);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        page.openDeck(m_deckId, true);
+
+        auto *collection = page.findChild<QListView *>(QStringLiteral("collectionView"));
+        QVERIFY(collection);
+        // Só as cartas que o usuário tem (Raichu fica de fora)
+        QCOMPARE(collection->model()->rowCount(), 5);
+
+        auto click = [&](const QString &name, int times) {
+            for (int i = 0; i < times; ++i) {
+                const QModelIndex index = find(collection->model(), name);
+                QVERIFY2(index.isValid(), qPrintable(name));
+                collection->scrollTo(index);
+                QTest::mouseClick(collection->viewport(), Qt::LeftButton, {},
+                                  collection->visualRect(index).center());
+            }
+        };
+        auto notice = [&] { return page.findChild<QLabel *>(QStringLiteral("notice"))->text(); };
+
+        click(QStringLiteral("Pikachu"), 5); // 5ª cópia passa do limite de 4
+        QVERIFY2(notice().contains(QStringLiteral("Máximo de 4")), qPrintable(notice()));
+        click(QStringLiteral("Arena de Batalha"), 2); // só 1 na coleção
+        QVERIFY2(notice().contains(QStringLiteral("Todas as cópias")), qPrintable(notice()));
+        click(QStringLiteral("Bola Mestra"), 1);
+        click(QStringLiteral("Capa de Herói"), 1); // segunda ACE SPEC
+        QVERIFY2(notice().contains(QStringLiteral("ACE SPEC")), qPrintable(notice()));
+        click(QStringLiteral("Energia de Raio"), 12);
+
+        QCOMPARE(stat(page, QStringLiteral("total")), QStringLiteral("18/60"));
+        QCOMPARE(stat(page, QStringLiteral("Pokémon")), QStringLiteral("4"));
+        QCOMPARE(stat(page, QStringLiteral("Treinadores")), QStringLiteral("2"));
+        QCOMPARE(stat(page, QStringLiteral("Ginásios")), QStringLiteral("1"));
+        QCOMPARE(stat(page, QStringLiteral("ACE SPEC")), QStringLiteral("1/1"));
+        QCOMPARE(stat(page, QStringLiteral("Energias")), QStringLiteral("12"));
+
+        // Em cima: Pokémon, Treinadores, Energias
+        auto *deck = page.findChild<QListView *>(QStringLiteral("deckView"));
+        QVERIFY(deck);
+        QAbstractItemModel *deckModel = deck->model();
+        QCOMPARE(deckModel->rowCount(), 4);
+        QCOMPARE(deckModel->index(0, 0).data().toString(), QStringLiteral("Pikachu"));
+        QCOMPARE(deckModel->index(3, 0).data().toString(), QStringLiteral("Energia de Raio"));
+        QCOMPARE(deckModel->index(0, 0).data(ui::CardListModel::QuantityRole).toInt(), 4);
+
+        // Coleção embaixo mostra o que sobrou fora do deck
+        QCOMPARE(find(collection->model(), QStringLiteral("Pikachu")).data(ui::CardListModel::QuantityRole).toInt(),
+                 1);
+
+        // [-] no deck tira uma cópia
+        deckModel->setData(deckModel->index(0, 0), 3, ui::CardListModel::QuantityRole);
+        QCOMPARE(stat(page, QStringLiteral("Pokémon")), QStringLiteral("3"));
+        shot(&page, QStringLiteral("2-editor"));
+
+        page.saveNow();
+        QStringList order;
+        const domain::DeckQuantities saved = m_decks->loadCards(m_deckId, &order);
+        int total = 0;
+        for (int quantity : saved)
+            total += quantity;
+        QCOMPARE(total, 17);
+        QCOMPARE(order.first(), domain::ownedKey(QStringLiteral("sv1-1"), domain::VariantNormal));
+    }
+
+    void listShowsSavedDeck()
+    {
+        DeckListPage page(m_decks.get(), &m_model, m_images.get());
+        page.resize(1280, 800);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        page.reload();
+        auto *list = page.findChild<QListWidget *>();
+        QCOMPARE(list->count(), 2);
+        QCOMPARE(list->item(1)->text(), QStringLiteral("Novo deck"));
+        QCOMPARE(list->item(1)->data(ui::DeckTileDelegate::CardCountRole).toInt(), 17);
+        shot(&page, QStringLiteral("3-lista"));
+    }
+
+private:
+    static QModelIndex find(QAbstractItemModel *model, const QString &name)
+    {
+        for (int row = 0; row < model->rowCount(); ++row) {
+            if (model->index(row, 0).data().toString() == name)
+                return model->index(row, 0);
+        }
+        return {};
+    }
+
+    static QString stat(const QWidget &page, const QString &name)
+    {
+        auto *label = page.findChild<QLabel *>(QStringLiteral("stat:") + name);
+        return label ? label->text() : QStringLiteral("<sem rótulo %1>").arg(name);
+    }
+
+    static void shot(QWidget *page, const QString &name)
+    {
+        const QString dir = qEnvironmentVariable("VX_DECK_SHOTS");
+        if (!dir.isEmpty())
+            page->grab().save(dir + u'/' + name + QStringLiteral(".png"));
+    }
+
+    storage::Database m_db{QStringLiteral("tst_deck_pages")};
+    QTemporaryDir m_library;
+    QNetworkAccessManager m_network;
+    std::unique_ptr<storage::CatalogRepository> m_catalog;
+    std::unique_ptr<storage::ImageRepository> m_imageRecords;
+    std::unique_ptr<services::ImageLibrary> m_imageLibrary;
+    std::unique_ptr<ui::ImageCache> m_images;
+    std::unique_ptr<storage::DeckRepository> m_decks;
+    ui::CardListModel m_model;
+    qint64 m_deckId = 0;
+};
+
+QTEST_MAIN(TestDeckPages)
+#include "tst_deck_pages.moc"
