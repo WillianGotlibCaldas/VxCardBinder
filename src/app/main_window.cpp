@@ -8,10 +8,13 @@
 #include "ui/card_delegate.h"
 #include "ui/card_filter_proxy.h"
 #include "ui/card_list_model.h"
+#include "ui/card_row_delegate.h"
 #include "ui/image_cache.h"
 
+#include <QAbstractButton>
 #include <QButtonGroup>
 #include <QDate>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QIcon>
@@ -27,6 +30,8 @@
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+
+#include <tuple>
 
 namespace {
 
@@ -91,27 +96,28 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     connect(m_setTree, &QTreeWidget::currentItemChanged, this,
             [this](QTreeWidgetItem *current) { selectSet(current); });
 
-    // Grade de cartas: células de tamanho fixo que se reorganizam com a largura
-    m_view->setViewMode(QListView::IconMode);
+    // Cartas: grade de miniaturas ou lista (botões no canto superior direito).
+    // Modo, fluxo e movimento ficam em setCardViewMode.
     m_view->setResizeMode(QListView::Adjust);
-    m_view->setMovement(QListView::Static);
-    m_view->setWrapping(true);
-    m_view->setUniformItemSizes(true);
     m_view->setLayoutMode(QListView::Batched);
-    m_view->setGridSize(vx::ui::CardDelegate::cellSize() + QSize(12, 12));
     m_view->setSelectionMode(QAbstractItemView::SingleSelection);
     m_view->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     m_view->setMouseTracking(true);
-    m_view->setItemDelegate(new vx::ui::CardDelegate(images, m_view));
+    m_gridDelegate = new vx::ui::CardDelegate(images, m_view);
+    m_rowDelegate = new vx::ui::CardRowDelegate(images, m_view);
     m_view->setModel(m_proxy);
 
-    // Lado direito: filtro Todas / Tenho / Não tenho acima da grade
+    // Lado direito: filtro Todas / Tenho / Não tenho e botões de visualização
+    // acima das cartas; na lista, os títulos das colunas
     auto *cardsPane = new QWidget(this);
     auto *cardsLayout = new QVBoxLayout(cardsPane);
     cardsLayout->setContentsMargins(0, 0, 0, 0);
     cardsLayout->setSpacing(0);
     cardsLayout->addWidget(createOwnershipFilter());
+    m_rowHeader = new vx::ui::CardRowHeader(m_view, cardsPane);
+    cardsLayout->addWidget(m_rowHeader);
     cardsLayout->addWidget(m_view, 1);
+    setCardViewMode(CardViewMode::Thumbnails);
 
     m_collectionPage->addWidget(m_setTree);
     m_collectionPage->addWidget(cardsPane);
@@ -226,9 +232,11 @@ QWidget *MainWindow::createOwnershipFilter()
     using Ownership = vx::ui::CardFilterProxy::Ownership;
 
     auto *bar = new QWidget(this);
-    auto *layout = new QHBoxLayout(bar);
-    layout->setContentsMargins(8, 6, 8, 6);
-    layout->addStretch();
+    auto *grid = new QGridLayout(bar);
+    grid->setContentsMargins(8, 6, 8, 6);
+    auto *filter = new QWidget(bar);
+    auto *layout = new QHBoxLayout(filter);
+    layout->setContentsMargins(0, 0, 0, 0);
 
     // Possuo: as que tenho; Inserir: as que faltam na coleção; Todas
     m_ownershipButtons = new QButtonGroup(bar);
@@ -246,7 +254,6 @@ QWidget *MainWindow::createOwnershipFilter()
         m_ownershipButtons->addButton(button, static_cast<int>(ownership));
         layout->addWidget(button);
     }
-    layout->addStretch();
 
     connect(m_ownershipButtons, &QButtonGroup::idClicked, this, [this](int id) {
         m_proxy->setOwnership(static_cast<Ownership>(id));
@@ -254,7 +261,105 @@ QWidget *MainWindow::createOwnershipFilter()
         updateCount();
         schedulePriorityCards();
     });
+
+    // Filtro no centro, visualização à direita. A coluna da esquerda tem a
+    // mesma largura mínima da direita para o filtro ficar centralizado.
+    QWidget *viewToggle = createViewToggle(bar);
+    grid->addWidget(filter, 0, 1);
+    grid->addWidget(viewToggle, 0, 2, Qt::AlignRight);
+    grid->setColumnStretch(0, 1);
+    grid->setColumnStretch(2, 1);
+    grid->setColumnMinimumWidth(0, viewToggle->sizeHint().width());
     return bar;
+}
+
+QWidget *MainWindow::createViewToggle(QWidget *parent)
+{
+    auto *toggle = new QWidget(parent);
+    auto *layout = new QHBoxLayout(toggle);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(2);
+
+    m_viewButtons = new QButtonGroup(toggle);
+    m_viewButtons->setExclusive(true);
+    const QList<std::tuple<QString, CardViewMode, QIcon>> options = {
+        {tr("Miniaturas"), CardViewMode::Thumbnails, viewModeIcon(CardViewMode::Thumbnails)},
+        {tr("Lista"), CardViewMode::List, viewModeIcon(CardViewMode::List)}};
+    for (const auto &[label, mode, icon] : options) {
+        auto *button = new QToolButton(toggle);
+        button->setText(label);
+        button->setToolTip(tr("Ver as cartas em %1").arg(label.toLower()));
+        button->setIcon(icon);
+        button->setCheckable(true);
+        button->setChecked(mode == CardViewMode::Thumbnails);
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        m_viewButtons->addButton(button, static_cast<int>(mode));
+        layout->addWidget(button);
+    }
+    connect(m_viewButtons, &QButtonGroup::idClicked, this,
+            [this](int id) { setCardViewMode(static_cast<CardViewMode>(id)); });
+    return toggle;
+}
+
+QIcon MainWindow::viewModeIcon(CardViewMode mode) const
+{
+    // Desenhado na cor do texto: 4 cartas (miniaturas) ou 3 linhas (lista)
+    QPixmap pixmap(32, 32);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(palette().buttonText());
+    if (mode == CardViewMode::Thumbnails) {
+        for (int row = 0; row < 2; ++row)
+            for (int col = 0; col < 2; ++col)
+                painter.drawRoundedRect(QRectF(5 + col * 12, 3 + row * 14, 10, 12), 2, 2);
+    } else {
+        for (int row = 0; row < 3; ++row) {
+            painter.drawRoundedRect(QRectF(4, 6 + row * 8, 4, 4), 1, 1);
+            painter.drawRoundedRect(QRectF(11, 6 + row * 8, 17, 4), 1, 1);
+        }
+    }
+    return QIcon(pixmap);
+}
+
+void MainWindow::setCardViewMode(CardViewMode mode)
+{
+    // Mantém a carta atual à vista ao trocar
+    const QModelIndex current = m_view->currentIndex();
+    // setViewMode muda movimento, fluxo e quebra de linha; por isso eles vêm
+    // depois. No IconMode o movimento padrão é Free, que guarda a posição de
+    // cada célula e não reorganiza a grade quando a largura muda.
+    if (mode == CardViewMode::Thumbnails) {
+        // Células de tamanho fixo que se reorganizam com a largura
+        m_view->setItemDelegate(m_gridDelegate);
+        m_view->setViewMode(QListView::IconMode);
+        m_view->setMovement(QListView::Static);
+        m_view->setFlow(QListView::LeftToRight);
+        m_view->setWrapping(true);
+        m_view->setSpacing(0);
+        m_view->setUniformItemSizes(true);
+        m_view->setGridSize(vx::ui::CardDelegate::cellSize() + QSize(12, 12));
+        m_view->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    } else {
+        // Uma linha por carta, da largura da lista (o tamanho muda com a
+        // largura, por isso sem uniformItemSizes)
+        m_view->setItemDelegate(m_rowDelegate);
+        m_view->setViewMode(QListView::ListMode);
+        m_view->setMovement(QListView::Static);
+        m_view->setFlow(QListView::TopToBottom);
+        m_view->setWrapping(false);
+        m_view->setSpacing(0);
+        m_view->setUniformItemSizes(false);
+        m_view->setGridSize(QSize());
+    }
+    m_rowHeader->setVisible(mode == CardViewMode::List);
+    if (m_viewButtons)
+        if (QAbstractButton *button = m_viewButtons->button(static_cast<int>(mode)))
+            button->setChecked(true);
+    m_view->doItemsLayout();
+    if (current.isValid())
+        m_view->scrollTo(current, QAbstractItemView::PositionAtCenter);
 }
 
 void MainWindow::saveQuantity(const QString &cardId, int variant, int quantity)

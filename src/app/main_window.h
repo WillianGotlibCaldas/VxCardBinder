@@ -3,6 +3,7 @@
 #include <QMainWindow>
 
 class QButtonGroup;
+class QIcon;
 class QLabel;
 class QListView;
 class QSplitter;
@@ -24,7 +25,10 @@ class CollectionRepository;
 class ImageRepository;
 }
 namespace vx::ui {
+class CardDelegate;
 class CardFilterProxy;
+class CardRowDelegate;
+class CardRowHeader;
 class CardListModel;
 class ImageCache;
 }
@@ -75,12 +79,22 @@ private:
     void updateNavigation();
     QWidget *createDeckPage();
     QWidget *createOwnershipFilter();
+
+    // Cartas em grade de miniaturas (com imagem) ou em lista (sem imagem)
+    enum class CardViewMode { Thumbnails, List };
+    QWidget *createViewToggle(QWidget *parent);
+    QIcon viewModeIcon(CardViewMode mode) const;
+    void setCardViewMode(CardViewMode mode);
     void saveQuantity(const QString &cardId, int variant, int quantity);
 
     vx::storage::CatalogRepository *m_repository;
     vx::storage::CollectionRepository *m_collection;
     vx::ui::ImageCache *m_images;
     QButtonGroup *m_ownershipButtons = nullptr;
+    QButtonGroup *m_viewButtons = nullptr;
+    vx::ui::CardDelegate *m_gridDelegate = nullptr;
+    vx::ui::CardRowDelegate *m_rowDelegate = nullptr;
+    vx::ui::CardRowHeader *m_rowHeader = nullptr;
     QStackedWidget *m_pages;
     MainMenu *m_mainMenu;
     QSplitter *m_collectionPage;

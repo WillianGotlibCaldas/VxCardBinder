@@ -1,6 +1,7 @@
 #include "ui/card_delegate.h"
 
 #include "ui/card_list_model.h"
+#include "ui/card_paint.h"
 #include "ui/image_cache.h"
 #include "ui/rarity_symbol.h"
 
@@ -24,29 +25,12 @@ constexpr qreal kRadius = 8.0;
 // Imagem da carta que o usuário não tem: 60% de opacidade
 constexpr qreal kMissingOpacity = 0.60;
 
-constexpr int kButtonWidth = 30;
-constexpr int kButtonHeight = 26;
-constexpr int kValueWidth = 30;
-
 // Contador da linha de baixo: [-] quantidade [+], alinhado à direita da célula
-struct CounterRects
-{
-    QRect minus;
-    QRect value;
-    QRect plus;
-};
-
 CounterRects counterRects(const QRect &cellRect)
 {
     const QRect content = cellRect.adjusted(kPadding, kPadding, -kPadding, -kPadding);
-    const int top = content.bottom() + 1 - kFooterHeight;
-    const int y = top + (kFooterHeight - kButtonHeight) / 2;
-    const int left = content.right() + 1 - 2 * kButtonWidth - kValueWidth;
-    CounterRects rects;
-    rects.minus = QRect(left, y, kButtonWidth, kButtonHeight);
-    rects.value = QRect(rects.minus.right() + 1, top, kValueWidth, kFooterHeight);
-    rects.plus = QRect(rects.value.right() + 1, y, kButtonWidth, kButtonHeight);
-    return rects;
+    const QRect footer(content.left(), content.bottom() + 1 - kFooterHeight, content.width(), kFooterHeight);
+    return counterRectsAt(content.right() + 1 - kCounterWidth, footer);
 }
 
 } // namespace
@@ -170,35 +154,11 @@ void CardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, 
     const qreal symbolSize = 16.0;
 
     const QString tag = index.data(CardListModel::VariantTagRole).toString();
-    QFont tagFont = option.font;
-    tagFont.setBold(true);
-    const QFontMetrics tagMetrics(tagFont);
-    const int tagWidth = tag.isEmpty() ? 0 : qMax(tagMetrics.horizontalAdvance(tag) + 14, kButtonHeight + 6);
-    const int tagHeight = kButtonHeight;
+    const int tagWidth = variantTagWidth(option.font, tag);
     const int gap = tag.isEmpty() ? 0 : 8;
 
     int x = footer.left();
-    if (!tag.isEmpty()) {
-        const QRect tagRect(x, footer.top() + (footer.height() - tagHeight) / 2, tagWidth, tagHeight);
-        QColor fill;
-        switch (index.data(CardListModel::VariantRole).toInt()) {
-        case domain::VariantHolo:
-            fill = QColor(0xB8, 0x86, 0x0B); // dourado
-            break;
-        case domain::VariantReverse:
-            fill = QColor(0x6A, 0x4C, 0xB8); // violeta
-            break;
-        default:
-            fill = QColor(0x4A, 0x55, 0x60); // cinza
-            break;
-        }
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(fill);
-        painter->drawRoundedRect(tagRect, 5, 5);
-        painter->setFont(tagFont);
-        painter->setPen(Qt::white);
-        painter->drawText(tagRect, Qt::AlignCenter, tag);
-    }
+    paintVariantTag(painter, option.font, index, x, footer);
     x += tagWidth + gap;
 
     // Sem ícone conhecido: texto (carregando ou nome da fonte). Carta sem
@@ -217,25 +177,7 @@ void CardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, 
     }
 
     // Contador: [-] quantidade [+]
-    auto drawButton = [&](const QRect &rect, bool plus, bool enabled) {
-        painter->setPen(QPen(palette.mid().color(), 1.0));
-        painter->setBrush(enabled ? palette.button() : palette.window());
-        painter->drawRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), 5, 5);
-        const QColor sign = enabled ? palette.buttonText().color() : palette.placeholderText().color();
-        painter->setPen(QPen(sign, 2.0, Qt::SolidLine, Qt::RoundCap));
-        const QPointF c = QRectF(rect).center();
-        painter->drawLine(QPointF(c.x() - 5, c.y()), QPointF(c.x() + 5, c.y()));
-        if (plus)
-            painter->drawLine(QPointF(c.x(), c.y() - 5), QPointF(c.x(), c.y() + 5));
-    };
-    drawButton(counter.minus, false, quantity > 0);
-    drawButton(counter.plus, true, quantity < CardListModel::kMaxQuantity);
-
-    QFont valueFont = option.font;
-    valueFont.setBold(quantity > 0);
-    painter->setFont(valueFont);
-    painter->setPen(quantity > 0 ? palette.text().color() : palette.placeholderText().color());
-    painter->drawText(counter.value, Qt::AlignCenter, QString::number(quantity));
+    paintCounter(painter, palette, option.font, counter, quantity);
 
     painter->restore();
 }
@@ -250,14 +192,8 @@ bool CardDelegate::editorEvent(QEvent *event, QAbstractItemModel *model, const Q
     if (mouse->button() != Qt::LeftButton)
         return QStyledItemDelegate::editorEvent(event, model, option, index);
 
-    const CounterRects counter = counterRects(option.rect);
-    const QPoint pos = mouse->position().toPoint();
-    int delta = 0;
-    if (counter.minus.contains(pos))
-        delta = -1;
-    else if (counter.plus.contains(pos))
-        delta = 1;
-    else
+    const int delta = counterDelta(counterRects(option.rect), mouse->position().toPoint());
+    if (delta == 0)
         return QStyledItemDelegate::editorEvent(event, model, option, index);
 
     const int quantity = index.data(CardListModel::QuantityRole).toInt();
