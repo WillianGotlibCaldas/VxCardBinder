@@ -78,9 +78,23 @@ void PocketDatabaseClient::fetchCatalog(CatalogCallback callback)
             Catalog catalog;
             catalog.cards = parseCards(cardsBody, m_catalogLanguage, &parseError);
             catalog.sets = sets;
+            applyOfficialCounts(catalog.sets, catalog.cards);
             callback(parseError.isEmpty() ? std::move(catalog) : Catalog{}, parseError);
         });
     });
+}
+
+void PocketDatabaseClient::applyOfficialCounts(QList<domain::CardSet> &sets, const QList<domain::Card> &cards)
+{
+    QHash<QString, int> lastRegular;
+    for (const domain::Card &card : cards) {
+        if (!card.rarity.endsWith(QStringLiteral("Diamond")))
+            continue;
+        int &last = lastRegular[card.setId];
+        last = qMax(last, card.localId.toInt());
+    }
+    for (domain::CardSet &set : sets)
+        set.officialCount = set.id.startsWith(QStringLiteral("P-")) ? 0 : lastRegular.value(set.id);
 }
 
 QString PocketDatabaseClient::setIdFor(const QString &code)

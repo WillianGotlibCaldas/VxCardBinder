@@ -287,6 +287,55 @@ private slots:
         QVERIFY(qAbs(fetched.secsTo(QDateTime::currentDateTimeUtc())) < 120);
     }
 
+    void extraSetSymbolOnlyWhenNoCatalogSymbol()
+    {
+        storage::CatalogRepository repo(m_db.connection());
+        repo.setLanguagePriority({QStringLiteral("pt"), QStringLiteral("en")});
+        // X1: símbolo só no inglês; X2: sem símbolo; X3: símbolo indisponível
+        domain::CardSet x1pt = makeSet(QStringLiteral("pt"), QStringLiteral("X1"), 1);
+        domain::CardSet x1en = makeSet(QStringLiteral("en"), QStringLiteral("X1"), 1);
+        x1en.symbolUrl = QStringLiteral("https://example.test/en/x1/symbol");
+        domain::CardSet x2pt = makeSet(QStringLiteral("pt"), QStringLiteral("X2"), 1);
+        domain::CardSet x2en = makeSet(QStringLiteral("en"), QStringLiteral("X2"), 1);
+        x2en.name = QStringLiteral("Set X2");
+        domain::CardSet x3en = makeSet(QStringLiteral("en"), QStringLiteral("X3"), 1);
+        x3en.symbolUrl = QStringLiteral("https://example.test/en/x3/symbol");
+        QVERIFY(repo.upsertSets({x1pt, x1en, x2pt, x2en, x3en}));
+        for (const domain::CardSet &set : {x1pt, x1en, x2pt, x2en, x3en})
+            QVERIFY2(repo.saveSetCards(set, makeCards(set, 1)), qPrintable(repo.lastError()));
+
+        storage::ImageRepository images(m_db.connection());
+        storage::ImageRecord gone;
+        gone.sourceUrl = x3en.symbolUrl;
+        gone.quality = QStringLiteral("symbol");
+        gone.ownerType = QStringLiteral("set");
+        gone.status = QStringLiteral("unavailable");
+        QVERIFY(images.upsert(gone));
+
+        // Sem símbolo utilizável: X2 (nome em inglês) e X3
+        QList<domain::CardSet> missing = repo.setsWithoutSymbol(QStringLiteral("en"));
+        QCOMPARE(missing.size(), 2);
+        QCOMPARE(missing.at(0).id, QStringLiteral("X2"));
+        QCOMPARE(missing.at(0).name, QStringLiteral("Set X2"));
+        QCOMPARE(missing.at(1).id, QStringLiteral("X3"));
+
+        QVERIFY2(repo.saveExtraSetImages(QStringLiteral("pokemontcg"),
+                                         {{QStringLiteral("X2"), QStringLiteral("https://images.pokemontcg.io/x2/symbol"),
+                                           QStringLiteral("x2")},
+                                          {QStringLiteral("X3"), QStringLiteral("https://images.pokemontcg.io/x3/symbol"),
+                                           QStringLiteral("x3")}}),
+                 qPrintable(repo.lastError()));
+        QVERIFY(repo.setsWithoutSymbol(QStringLiteral("en")).isEmpty());
+
+        QHash<QString, QString> symbols;
+        for (const domain::CardSet &set : repo.loadDisplaySets())
+            symbols.insert(set.id, set.symbolUrl);
+        // Outro idioma do catálogo antes da outra fonte
+        QCOMPARE(symbols.value(QStringLiteral("X1")), QStringLiteral("https://example.test/en/x1/symbol"));
+        QCOMPARE(symbols.value(QStringLiteral("X2")), QStringLiteral("https://images.pokemontcg.io/x2/symbol"));
+        QCOMPARE(symbols.value(QStringLiteral("X3")), QStringLiteral("https://images.pokemontcg.io/x3/symbol"));
+    }
+
     void sourceStatistics()
     {
         storage::CatalogRepository repo(m_db.connection());

@@ -51,6 +51,7 @@ const QHash<QString, RaritySymbol> &symbolTable()
         add({"one shiny"}, Shape::ShinyStar, 1, Tone::Gold);
         add({"two shiny"}, Shape::ShinyStar, 2, Tone::Gold);
         add({"crown"}, Shape::Crown, 1, Tone::Gold);
+        add({"pikachu rare", "pikachu rara", "rara pikachu"}, Shape::PikachuBadge, 1, Tone::Gold);
 
         // TCG Pocket (códigos da base comunitária)
         add({"c"}, Shape::Diamond, 1, Tone::Silver);
@@ -134,10 +135,39 @@ QPainterPath glyphPath(Shape shape, const QRectF &box)
         path.closeSubpath();
         break;
     }
+    case Shape::PikachuBadge:
+        // Desenhado à parte em paintPikachuBadge
     case Shape::None:
         break;
     }
     return path;
+}
+
+// Selo do "Pikachu Rare": retângulo arredondado amarelo com um raio preto
+constexpr qreal kPikachuBadgeRatio = 1.7; // largura / altura
+
+void paintPikachuBadge(QPainter *painter, const QRectF &box)
+{
+    const QRectF badge = box.adjusted(0.5, 1.0, -0.5, -1.0);
+    const qreal radius = badge.height() * 0.35;
+    painter->setPen(QPen(QColor(0x8A, 0x64, 0x10), 1.0));
+    painter->setBrush(QColor(0xF7, 0xD0, 0x2C));
+    painter->drawRoundedRect(badge, radius, radius);
+
+    const qreal w = badge.height() * 0.55;
+    const qreal h = badge.height() * 0.78;
+    const QRectF b(badge.center().x() - w / 2.0, badge.center().y() - h / 2.0, w, h);
+    QPainterPath bolt;
+    bolt.moveTo(b.left() + w * 0.62, b.top());
+    bolt.lineTo(b.left(), b.top() + h * 0.56);
+    bolt.lineTo(b.left() + w * 0.45, b.top() + h * 0.56);
+    bolt.lineTo(b.left() + w * 0.35, b.bottom());
+    bolt.lineTo(b.right(), b.top() + h * 0.42);
+    bolt.lineTo(b.left() + w * 0.55, b.top() + h * 0.42);
+    bolt.closeSubpath();
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(QColor(0x22, 0x22, 0x22));
+    painter->drawPath(bolt);
 }
 
 void toneColors(Tone tone, QColor *fill, QColor *outline)
@@ -169,6 +199,8 @@ qreal raritySymbolWidth(const RaritySymbol &symbol, qreal size)
 {
     if (!symbol.isValid())
         return 0.0;
+    if (symbol.shape == Shape::PikachuBadge)
+        return size * kPikachuBadgeRatio;
     return symbol.count * size + (symbol.count - 1) * kSpacing;
 }
 
@@ -182,6 +214,11 @@ void paintRaritySymbol(QPainter *painter, const QPointF &topLeft, qreal size, co
 
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing);
+    if (symbol.shape == Shape::PikachuBadge) {
+        paintPikachuBadge(painter, QRectF(topLeft.x(), topLeft.y(), size * kPikachuBadgeRatio, size));
+        painter->restore();
+        return;
+    }
     for (int i = 0; i < symbol.count; ++i) {
         const QRectF box(topLeft.x() + i * (size + kSpacing), topLeft.y(), size, size);
         painter->setPen(QPen(outline, 1.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));

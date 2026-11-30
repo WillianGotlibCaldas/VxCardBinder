@@ -13,10 +13,16 @@ class CatalogRepository;
 
 namespace vx::services {
 
-// Completa as imagens de cartas físicas que o TCGdex não tem com as do
-// pokemontcg.io (regra R1: última reserva, depois de todos os idiomas).
+// Completa as imagens de cartas físicas e os símbolos de coleção que o TCGdex
+// não tem com os do pokemontcg.io (regra R1: última reserva, depois de todos
+// os idiomas).
 //
-// Para cada coleção com equivalente no pokemontcg.io e com cartas sem imagem:
+// Primeiro, os símbolos: lista de coleções (sets/en.json, guardada em
+// source_documents e buscada de novo depois de 30 dias), ligada às coleções
+// sem símbolo (PokemonTcgDataClient::matchSetSymbols) e gravada em
+// extra_set_images. Coleções do TCG Pocket ficam de fora.
+//
+// Depois, para cada coleção com equivalente no pokemontcg.io e com cartas sem imagem:
 //   1. usa a lista de cartas guardada em source_documents (regra R2), ou a
 //      busca de novo se não houver ou tiver mais de 30 dias (regra R3);
 //   2. liga cada carta pelo número e nome (PokemonTcgDataClient::matchImages);
@@ -38,9 +44,13 @@ signals:
     void statusChanged(const QString &message);
     // Cartas que passaram a ter imagem: a grade precisa recarregar
     void imagesFound(int count);
+    // Coleções que passaram a ter símbolo: a lista de coleções precisa recarregar
+    void setSymbolsFound(int count);
     void finished(bool ok);
 
 private:
+    void startSymbols();
+    void matchSymbols(const QByteArray &json);
     void next();
     void match(const QString &setId, const QByteArray &json);
 

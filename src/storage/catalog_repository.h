@@ -61,6 +61,20 @@ public:
     };
     bool saveExtraCardImages(const QString &source, const QList<ExtraCardImage> &images);
 
+    // Símbolo de coleção de fontes fora do catálogo, usado só quando nenhum
+    // idioma tem um símbolo que possa ser baixado
+    struct ExtraSetImage
+    {
+        QString setId;
+        QString symbolUrl;
+        QString sourceSetId;
+    };
+    bool saveExtraSetImages(const QString &source, const QList<ExtraSetImage> &images);
+    // Coleções com cartas e sem símbolo utilizável em nenhum idioma nem em
+    // outra fonte. Só id, nome, série e data vêm preenchidos, do
+    // `nameLanguage` quando houver.
+    QList<domain::CardSet> setsWithoutSymbol(const QString &nameLanguage) const;
+
     // Resumo do que cada fonte trouxe, para a tela "Fontes de dados".
     // Datas no formato do banco ("aaaa-mm-dd hh:mm:ss", UTC).
     struct SourceStatistics
