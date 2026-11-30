@@ -2,9 +2,9 @@
 
 #include <QMainWindow>
 
+class QButtonGroup;
 class QLabel;
 class QListView;
-class QSortFilterProxyModel;
 class QSplitter;
 class QStackedWidget;
 class QTimer;
@@ -19,8 +19,10 @@ class CatalogSyncService;
 }
 namespace vx::storage {
 class CatalogRepository;
+class CollectionRepository;
 }
 namespace vx::ui {
+class CardFilterProxy;
 class CardListModel;
 class ImageCache;
 }
@@ -34,6 +36,7 @@ class MainWindow : public QMainWindow
 
 public:
     MainWindow(vx::storage::CatalogRepository *repository,
+               vx::storage::CollectionRepository *collection,
                vx::services::CatalogSyncService *sync,
                vx::ui::ImageCache *images,
                QWidget *parent = nullptr);
@@ -64,18 +67,21 @@ private:
     void updateCount();
     void updateNavigation();
     QWidget *createDeckPage();
+    QWidget *createOwnershipFilter();
+    void saveQuantity(const QString &cardId, int variant, int quantity);
 
     vx::storage::CatalogRepository *m_repository;
+    vx::storage::CollectionRepository *m_collection;
+    QButtonGroup *m_ownershipButtons = nullptr;
     QStackedWidget *m_pages;
     MainMenu *m_mainMenu;
     QSplitter *m_collectionPage;
     QWidget *m_deckPage;
     QToolBar *m_navigationBar;
     vx::ui::CardListModel *m_model;
-    QSortFilterProxyModel *m_proxy;
+    vx::ui::CardFilterProxy *m_proxy;
     QTreeWidget *m_setTree;
     QListView *m_view;
     QLabel *m_countLabel;
     QTimer *m_priorityTimer;
-    QString m_currentSetId;
 };

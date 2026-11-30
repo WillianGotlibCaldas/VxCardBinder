@@ -16,6 +16,9 @@ const QStringList kMigrations = {
     QStringLiteral(":/vx/storage/migrations/003_indices_por_id.sql"),
     QStringLiteral(":/vx/storage/migrations/004_dados_completos.sql"),
     QStringLiteral(":/vx/storage/migrations/005_reavaliar_imagens_de_colecao.sql"),
+    QStringLiteral(":/vx/storage/migrations/006_colecao_do_usuario.sql"),
+    QStringLiteral(":/vx/storage/migrations/007_imagens_do_pacote_pocket.sql"),
+    QStringLiteral(":/vx/storage/migrations/008_imagens_de_outras_fontes.sql"),
 };
 
 void setError(QString *error, const QString &message)

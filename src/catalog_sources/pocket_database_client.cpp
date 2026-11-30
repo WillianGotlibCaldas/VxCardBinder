@@ -169,7 +169,8 @@ QList<domain::Card> PocketDatabaseClient::parseCards(const QByteArray &json, con
     QHash<QString, int> positionBySet;
     for (const QJsonValue &value : doc.array()) {
         const QJsonObject item = value.toObject();
-        const QString setId = setIdFor(item.value(u"set").toString());
+        const QString packSetCode = item.value(u"set").toString();
+        const QString setId = setIdFor(packSetCode);
         const int number = item.value(u"number").toInt();
         if (setId.isEmpty() || number <= 0)
             continue;
@@ -181,6 +182,7 @@ QList<domain::Card> PocketDatabaseClient::parseCards(const QByteArray &json, con
         card.id = setId + u'-' + card.localId;
         card.name = item.value(u"name").toString();
         card.rarity = rarityName(item.value(u"rarity").toString());
+        card.imageUrl = packImageUrl(packSetCode, number);
         card.position = positionBySet[setId]++;
         card.detailsLoaded = true;
         card.sourceJson = compactJson(item);
@@ -188,6 +190,14 @@ QList<domain::Card> PocketDatabaseClient::parseCards(const QByteArray &json, con
         cards << card;
     }
     return cards;
+}
+
+QString PocketDatabaseClient::packImageUrl(const QString &packSetCode, int number)
+{
+    if (packSetCode.isEmpty() || number <= 0)
+        return {};
+    // Mesmo formato gravado pela migração 007 para as cartas já importadas
+    return QStringLiteral("vxpack://pocketdb/en/tcgp/") + packSetCode + u'/' + QString::number(number);
 }
 
 } // namespace vx::catalog_sources

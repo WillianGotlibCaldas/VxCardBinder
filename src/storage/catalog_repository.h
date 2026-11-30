@@ -2,6 +2,7 @@
 
 #include "domain/catalog.h"
 
+#include <QDateTime>
 #include <QSqlDatabase>
 #include <QStringList>
 
@@ -46,6 +47,22 @@ public:
                             const QString &key, const QByteArray &json);
     QByteArray sourceDocument(const QString &source, const QString &language, const QString &endpoint,
                               const QString &key) const;
+    // Data da busca do documento (UTC); inválida se não houver
+    QDateTime sourceDocumentFetchedAt(const QString &source, const QString &language, const QString &endpoint,
+                                      const QString &key) const;
+
+    // Imagens de fontes fora do catálogo (ex.: pokemontcg.io), usadas só
+    // quando nenhum idioma tem imagem da carta
+    struct ExtraCardImage
+    {
+        QString cardId;
+        QString imageUrl;
+        QString sourceCardId;
+    };
+    bool saveExtraCardImages(const QString &source, const QList<ExtraCardImage> &images);
+    // Cartas da coleção sem imagem em nenhum idioma nem em outra fonte. Só id,
+    // localId e nome vêm preenchidos, do `nameLanguage` quando houver.
+    QList<domain::Card> cardsWithoutImage(const QString &setId, const QString &nameLanguage) const;
 
     // Cartas dos idiomas dados ainda sem detalhe completo, ou com detalhe mais
     // velho que `staleDays` (regra R3). Só language e id vêm preenchidos.

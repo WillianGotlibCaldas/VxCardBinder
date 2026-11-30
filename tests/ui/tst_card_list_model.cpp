@@ -1,3 +1,4 @@
+#include "ui/card_filter_proxy.h"
 #include "ui/card_list_model.h"
 #include "ui/rarity_symbol.h"
 
@@ -85,6 +86,22 @@ private slots:
         QCOMPARE(vx::domain::variantsFromJson(R"({"normal":false,"holo":true,"reverse":false})"), int(VariantHolo));
         QCOMPARE(vx::domain::variantsFromJson(R"({"id":"x"})"), kVariantsUnknown);
         QCOMPARE(vx::domain::variantsFromJson("não é json"), kVariantsUnknown);
+        // Variantes geradas pelo TCGdex: valem os acabamentos com preço no TCGplayer
+        QCOMPARE(vx::domain::variantsFromJson(
+                     R"({"variants":{"normal":true,"holo":false,"reverse":false},)"
+                     R"("variants_detailed":[{"variantId":"generated"}],)"
+                     R"("pricing":{"tcgplayer":{"holofoil":{},"reverse-holofoil":{},"unit":"USD"}}})"),
+                 VariantHolo | VariantReverse);
+        // Variantes conferidas: o preço não muda nada
+        QCOMPARE(vx::domain::variantsFromJson(
+                     R"({"variants":{"normal":true,"holo":false,"reverse":false},)"
+                     R"("variants_detailed":[{"variantId":"abc123"}],)"
+                     R"("pricing":{"tcgplayer":{"holofoil":{}}}})"),
+                 int(VariantNormal));
+        // Geradas sem preço no TCGplayer (ex.: Pocket): fica o que o TCGdex disse
+        QCOMPARE(vx::domain::variantsFromJson(
+                     R"({"variants":{"normal":true},"variants_detailed":[{"variantId":"generated"}],"pricing":{"tcgplayer":null}})"),
+                 int(VariantNormal));
         // Só primeira edição marcada: nenhum dos três acabamentos
         QCOMPARE(variantList(0), QList<CardVariant>{VariantUnknown});
         QCOMPARE(variantList(kVariantsUnknown), QList<CardVariant>{VariantUnknown});
@@ -186,6 +203,77 @@ private slots:
         QVERIFY(!raritySymbol(QStringLiteral("Promo")).isValid());
         QVERIFY(!raritySymbol(QStringLiteral("None")).isValid());
         QVERIFY(!raritySymbol(QString()).isValid());
+    }
+
+    void quantityPerVariant()
+    {
+        vx::domain::CatalogEntry a = makeEntry(QStringLiteral("pt"), QStringLiteral("X1-001"));
+        a.card.variants = vx::domain::VariantNormal | vx::domain::VariantReverse;
+        CardListModel model;
+        model.setEntries({a});
+        model.setQuantities({{vx::domain::ownedKey(QStringLiteral("X1-001"), vx::domain::VariantReverse), 2}});
+        QCOMPARE(model.index(0).data(CardListModel::QuantityRole).toInt(), 0);
+        QCOMPARE(model.index(1).data(CardListModel::QuantityRole).toInt(), 2);
+
+        QSignalSpy saved(&model, &CardListModel::quantityChanged);
+        QVERIFY(model.setData(model.index(0), 1, CardListModel::QuantityRole));
+        QCOMPARE(saved.count(), 1);
+        QCOMPARE(saved.at(0).at(0).toString(), QStringLiteral("X1-001"));
+        QCOMPARE(saved.at(0).at(1).toInt(), int(vx::domain::VariantNormal));
+        QCOMPARE(saved.at(0).at(2).toInt(), 1);
+
+        // Não fica negativo nem passa do máximo; sem mudança, nada a salvar
+        QVERIFY(model.setData(model.index(0), -5, CardListModel::QuantityRole));
+        QCOMPARE(model.index(0).data(CardListModel::QuantityRole).toInt(), 0);
+        QVERIFY(!model.setData(model.index(0), -1, CardListModel::QuantityRole));
+        QVERIFY(model.setData(model.index(1), 5000, CardListModel::QuantityRole));
+        QCOMPARE(model.index(1).data(CardListModel::QuantityRole).toInt(), CardListModel::kMaxQuantity);
+    }
+
+    void unknownQuantityMovesToFirstVariant()
+    {
+        CardListModel model;
+        model.setEntries({makeEntry(QStringLiteral("pt"), QStringLiteral("X1-001"))});
+        QVERIFY(model.setData(model.index(0), 2, CardListModel::QuantityRole));
+
+        // Detalhe chega com F e RF: as 2 cópias passam para a primeira (F)
+        QSignalSpy saved(&model, &CardListModel::quantityChanged);
+        vx::domain::Card detail;
+        detail.language = QStringLiteral("pt");
+        detail.id = QStringLiteral("X1-001");
+        detail.sourceJson = QStringLiteral(R"({"variants":{"holo":true,"reverse":true}})");
+        model.applyCardDetails({detail});
+        QCOMPARE(model.rowCount(), 2);
+        QCOMPARE(model.index(0).data(CardListModel::QuantityRole).toInt(), 2);
+        QCOMPARE(model.index(1).data(CardListModel::QuantityRole).toInt(), 0);
+        QCOMPARE(saved.count(), 2); // apaga o desconhecido, grava o F
+    }
+
+    void ownershipFilter()
+    {
+        vx::domain::CatalogEntry a = makeEntry(QStringLiteral("pt"), QStringLiteral("X1-001"));
+        vx::domain::CatalogEntry b = makeEntry(QStringLiteral("pt"), QStringLiteral("X1-002"));
+        vx::domain::CatalogEntry other = makeEntry(QStringLiteral("pt"), QStringLiteral("X2-001"));
+        other.card.setId = QStringLiteral("X2");
+        CardListModel model;
+        model.setEntries({a, b, other});
+        model.setQuantities({{vx::domain::ownedKey(QStringLiteral("X1-001"), 0), 1}});
+
+        vx::ui::CardFilterProxy proxy;
+        proxy.setSourceModel(&model);
+        QCOMPARE(proxy.rowCount(), 0); // nenhuma coleção escolhida
+        proxy.setSetId(QStringLiteral("X1"));
+        QCOMPARE(proxy.rowCount(), 2);
+
+        proxy.setOwnership(vx::ui::CardFilterProxy::Ownership::Owned);
+        QCOMPARE(proxy.rowCount(), 1);
+        QCOMPARE(proxy.index(0, 0).data(CardListModel::CardIdRole).toString(), QStringLiteral("X1-001"));
+
+        proxy.setOwnership(vx::ui::CardFilterProxy::Ownership::Missing);
+        QCOMPARE(proxy.rowCount(), 1);
+        // +1 na carta que faltava: sai de "Não tenho" na hora
+        QVERIFY(proxy.setData(proxy.index(0, 0), 1, CardListModel::QuantityRole));
+        QCOMPARE(proxy.rowCount(), 0);
     }
 
     void tooltipShowsRarity()

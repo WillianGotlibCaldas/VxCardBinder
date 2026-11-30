@@ -1,4 +1,5 @@
 #include "storage/catalog_repository.h"
+#include "storage/collection_repository.h"
 #include "storage/database.h"
 #include "storage/image_repository.h"
 
@@ -187,6 +188,104 @@ private slots:
         QCOMPARE(repo.loadCatalog().at(2).card.variants, domain::kVariantsUnknown);
     }
 
+    void generatedVariantsUsePricing()
+    {
+        storage::CatalogRepository repo(m_db.connection());
+        repo.setLanguagePriority({QStringLiteral("pt")});
+        const domain::CardSet pt = makeSet(QStringLiteral("pt"), QStringLiteral("X1"), 2);
+        QVERIFY(repo.upsertSets({pt}));
+
+        // X1-001: variantes geradas pelo TCGdex ("só B"), preço em B e RF
+        // X1-002: geradas e sem preço: fica o que o TCGdex disse
+        QList<domain::Card> cards = makeCards(pt, 2);
+        cards[0].sourceJson = QStringLiteral(
+            R"({"variants":{"normal":true,"holo":false,"reverse":false},)"
+            R"("variants_detailed":[{"type":"normal","variantId":"generated","size":"standard"}],)"
+            R"("pricing":{"tcgplayer":{"normal":{"marketPrice":0.1},"reverse-holofoil":{"marketPrice":0.2},"unit":"USD"}}})");
+        cards[1].sourceJson = QStringLiteral(
+            R"({"variants":{"normal":true,"holo":false,"reverse":false},)"
+            R"("variants_detailed":[{"type":"normal","variantId":"generated"}]})");
+        for (domain::Card &card : cards)
+            card.detailLevel = domain::DetailFull;
+        QVERIFY2(repo.saveSetCards(pt, cards), qPrintable(repo.lastError()));
+
+        const QList<domain::CatalogEntry> entries = repo.loadCatalog();
+        QVERIFY2(entries.size() == 2, qPrintable(repo.lastError()));
+        QCOMPARE(entries.at(0).card.variants, domain::VariantNormal | domain::VariantReverse);
+        QCOMPARE(entries.at(1).card.variants, int(domain::VariantNormal));
+    }
+
+    void packImageOnlyWhenNoOtherImage()
+    {
+        storage::CatalogRepository repo(m_db.connection());
+        repo.setLanguagePriority({QStringLiteral("pt-pocketdb"), QStringLiteral("en")});
+        const domain::CardSet pocket = makeSet(QStringLiteral("pt-pocketdb"), QStringLiteral("X1"), 2);
+        const domain::CardSet en = makeSet(QStringLiteral("en"), QStringLiteral("X1"), 1);
+        QVERIFY(repo.upsertSets({pocket, en}));
+
+        // Base do Pocket (maior prioridade) com imagem do pacote nas duas cartas;
+        // o inglês tem imagem da rede só da X1-001
+        QList<domain::Card> pocketCards = makeCards(pocket, 2);
+        for (domain::Card &card : pocketCards)
+            card.imageUrl = QStringLiteral("vxpack://pocketdb/en/tcgp/X1/") + card.localId;
+        QList<domain::Card> enCards = makeCards(en, 1);
+        enCards[0].imageUrl = QStringLiteral("https://example.test/en/X1-001");
+        QVERIFY2(repo.saveSetCards(pocket, pocketCards), qPrintable(repo.lastError()));
+        QVERIFY2(repo.saveSetCards(en, enCards), qPrintable(repo.lastError()));
+
+        const QList<domain::CatalogEntry> entries = repo.loadCatalog();
+        QVERIFY2(entries.size() == 2, qPrintable(repo.lastError()));
+        QCOMPARE(entries.at(0).card.language, QStringLiteral("pt-pocketdb"));
+        QCOMPARE(entries.at(0).card.imageUrl, QStringLiteral("https://example.test/en/X1-001"));
+        QCOMPARE(entries.at(1).card.imageUrl, QStringLiteral("vxpack://pocketdb/en/tcgp/X1/002"));
+    }
+
+    void extraImageOnlyWhenNoCatalogImage()
+    {
+        storage::CatalogRepository repo(m_db.connection());
+        repo.setLanguagePriority({QStringLiteral("pt"), QStringLiteral("en")});
+        const domain::CardSet pt = makeSet(QStringLiteral("pt"), QStringLiteral("X1"), 3);
+        const domain::CardSet en = makeSet(QStringLiteral("en"), QStringLiteral("X1"), 3);
+        QVERIFY(repo.upsertSets({pt, en}));
+        QList<domain::Card> ptCards = makeCards(pt, 3);
+        ptCards[0].imageUrl = QStringLiteral("https://example.test/pt/X1-001");
+        QList<domain::Card> enCards = makeCards(en, 3);
+        for (domain::Card &card : enCards)
+            card.name = QStringLiteral("Card ") + card.localId;
+        QVERIFY2(repo.saveSetCards(pt, ptCards), qPrintable(repo.lastError()));
+        QVERIFY2(repo.saveSetCards(en, enCards), qPrintable(repo.lastError()));
+
+        // Sem imagem: X1-002 e X1-003, com o nome em inglês
+        QList<domain::Card> missing = repo.cardsWithoutImage(QStringLiteral("X1"), QStringLiteral("en"));
+        QCOMPARE(missing.size(), 2);
+        QCOMPARE(missing.at(0).id, QStringLiteral("X1-002"));
+        QCOMPARE(missing.at(0).name, QStringLiteral("Card 002"));
+
+        // Outra fonte para X1-001 (já tem imagem) e X1-002
+        QVERIFY2(repo.saveExtraCardImages(QStringLiteral("pokemontcg"),
+                                          {{QStringLiteral("X1-001"), QStringLiteral("https://images.pokemontcg.io/x1/1"), {}},
+                                           {QStringLiteral("X1-002"), QStringLiteral("https://images.pokemontcg.io/x1/2"),
+                                            QStringLiteral("x1-2")}}),
+                 qPrintable(repo.lastError()));
+        missing = repo.cardsWithoutImage(QStringLiteral("X1"), QStringLiteral("en"));
+        QCOMPARE(missing.size(), 1);
+        QCOMPARE(missing.at(0).id, QStringLiteral("X1-003"));
+
+        const QList<domain::CatalogEntry> entries = repo.loadCatalog();
+        QVERIFY2(entries.size() == 3, qPrintable(repo.lastError()));
+        QCOMPARE(entries.at(0).card.imageUrl, QStringLiteral("https://example.test/pt/X1-001"));
+        QCOMPARE(entries.at(1).card.imageUrl, QStringLiteral("https://images.pokemontcg.io/x1/2"));
+        QVERIFY(entries.at(2).card.imageUrl.isEmpty());
+
+        // Documento da fonte: data da busca
+        QVERIFY(!repo.sourceDocumentFetchedAt(QStringLiteral("s"), QStringLiteral("en"), QStringLiteral("e"), {}).isValid());
+        QVERIFY(repo.saveSourceDocument(QStringLiteral("s"), QStringLiteral("en"), QStringLiteral("e"), {}, "[]"));
+        const QDateTime fetched =
+            repo.sourceDocumentFetchedAt(QStringLiteral("s"), QStringLiteral("en"), QStringLiteral("e"), {});
+        QVERIFY(fetched.isValid());
+        QVERIFY(qAbs(fetched.secsTo(QDateTime::currentDateTimeUtc())) < 120);
+    }
+
     void languageOutsidePriorityIsHidden()
     {
         storage::CatalogRepository repo(m_db.connection());
@@ -196,6 +295,26 @@ private slots:
         QVERIFY(repo.saveSetCards(en, makeCards(en, 1)));
         QVERIFY(repo.loadCatalog().isEmpty());
         QVERIFY(repo.loadDisplaySets().isEmpty());
+    }
+
+    void collectionQuantities()
+    {
+        storage::CollectionRepository collection(m_db.connection());
+        QVERIFY(collection.loadQuantities().isEmpty());
+
+        QVERIFY2(collection.setQuantity(QStringLiteral("X1-001"), domain::VariantNormal, 2),
+                 qPrintable(collection.lastError()));
+        QVERIFY(collection.setQuantity(QStringLiteral("X1-001"), domain::VariantReverse, 1));
+        QVERIFY(collection.setQuantity(QStringLiteral("X1-001"), domain::VariantNormal, 3));
+        domain::OwnedQuantities loaded = collection.loadQuantities();
+        QCOMPARE(loaded.size(), 2);
+        QCOMPARE(loaded.value(domain::ownedKey(QStringLiteral("X1-001"), domain::VariantNormal)), 3);
+
+        // Zero apaga o registro
+        QVERIFY(collection.setQuantity(QStringLiteral("X1-001"), domain::VariantNormal, 0));
+        loaded = collection.loadQuantities();
+        QCOMPARE(loaded.size(), 1);
+        QVERIFY(!loaded.contains(domain::ownedKey(QStringLiteral("X1-001"), domain::VariantNormal)));
     }
 
     void displaySetsNewestFirst()

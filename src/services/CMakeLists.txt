@@ -9,6 +9,10 @@ add_library(vx_services STATIC
     card_detail_collector.cpp
     image_library.h
     image_library.cpp
+    pocket_image_pack_service.h
+    pocket_image_pack_service.cpp
+    pokemon_tcg_image_service.h
+    pokemon_tcg_image_service.cpp
 )
 target_include_directories(vx_services PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(vx_services PUBLIC vx_domain vx_storage vx_catalog_sources Qt6::Core Qt6::Network)
