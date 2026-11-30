@@ -31,4 +31,5 @@ qt_add_resources(vx_storage "vx_storage_migrations"
         migrations/009_numeracao_oficial_pocket.sql
         migrations/010_simbolos_de_outras_fontes.sql
         migrations/011_decks.sql
+        migrations/012_deck_favorito.sql
 )

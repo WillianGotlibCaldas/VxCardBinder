@@ -2,9 +2,12 @@
 
 #include <QWidget>
 
+#include <functional>
+
 class QLabel;
 class QListWidget;
 class QListWidgetItem;
+class QMenu;
 
 namespace vx::storage {
 class DeckRepository;
@@ -14,9 +17,10 @@ class CardListModel;
 class ImageCache;
 }
 
-// Tela inicial dos Decks: todos os decks do usuário em blocos e, no começo,
-// o bloco "Criar Deck". Clique abre o deck no editor; botão direito
-// renomeia ou exclui.
+// Tela inicial dos Decks: todos os decks do usuário em blocos (favoritos
+// primeiro) e, no começo, o bloco "Criar Deck". Clique abre o deck no editor.
+// O botão de opções (⋮) no canto do bloco e o botão direito oferecem
+// Favorito, Duplicar e Remover (o botão direito também Abrir e Renomear).
 class DeckListPage : public QWidget
 {
     Q_OBJECT
@@ -24,6 +28,10 @@ class DeckListPage : public QWidget
 public:
     DeckListPage(vx::storage::DeckRepository *decks, vx::ui::CardListModel *cards, vx::ui::ImageCache *images,
                  QWidget *parent = nullptr);
+
+    // Testes: trocam a exibição do menu e a confirmação de remover
+    void setMenuRunner(std::function<void(QMenu *, const QPoint &)> runner) { m_menuRunner = std::move(runner); }
+    void setDeleteConfirmation(std::function<bool(const QString &)> confirm) { m_confirmDelete = std::move(confirm); }
 
 public slots:
     void reload();
@@ -33,17 +41,28 @@ signals:
     void deckOpened(qint64 deckId, bool created);
     void statusMessage(const QString &message);
 
+protected:
+    // Clique no botão ⋮ abre o menu de opções em vez de abrir o deck
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
 private:
     void activate(QListWidgetItem *item);
     void createDeck();
     void showContextMenu(const QPoint &pos);
+    // Favorito, Duplicar e Remover; `full` acrescenta Abrir e Renomear
+    void fillDeckMenu(QMenu *menu, QListWidgetItem *item, bool full);
+    void runMenu(QMenu *menu, const QPoint &globalPos);
+    void toggleFavorite(QListWidgetItem *item);
+    void duplicateDeck(QListWidgetItem *item);
     void renameDeck(QListWidgetItem *item);
     void deleteDeck(QListWidgetItem *item);
     // "Novo deck", "Novo deck 2", ... sem repetir um nome existente
-    QString nextDeckName() const;
+    QString uniqueName(const QString &base) const;
 
     vx::storage::DeckRepository *m_decks;
     vx::ui::CardListModel *m_cards;
     QListWidget *m_list;
     QLabel *m_subtitle;
+    std::function<void(QMenu *, const QPoint &)> m_menuRunner;
+    std::function<bool(const QString &)> m_confirmDelete;
 };

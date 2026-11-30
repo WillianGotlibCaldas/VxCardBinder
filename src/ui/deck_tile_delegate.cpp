@@ -3,7 +3,10 @@
 #include "domain/deck.h"
 #include "ui/image_cache.h"
 
+#include <QAbstractItemView>
+#include <QCursor>
 #include <QLinearGradient>
+#include <QtMath>
 #include <QPainter>
 #include <QPainterPath>
 
@@ -42,6 +45,14 @@ DeckTileDelegate::DeckTileDelegate(ImageCache *images, QObject *parent)
 QSize DeckTileDelegate::tileSize()
 {
     return {kTileWidth + 2 * kMargin, kTileHeight + 2 * kMargin};
+}
+
+QRect DeckTileDelegate::menuButtonRect(const QRect &itemRect)
+{
+    constexpr int kButton = 28;
+    const int right = itemRect.right() - kMargin - kPadding - 4;
+    const int top = itemRect.top() + kMargin + kPadding + 4;
+    return {right - kButton + 1, top, kButton, kButton};
 }
 
 QSize DeckTileDelegate::sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const
@@ -153,6 +164,39 @@ void DeckTileDelegate::paintDeckTile(QPainter *painter, const QStyleOptionViewIt
         painter->drawText(cover, Qt::AlignCenter,
                           imageUrl.isEmpty() ? tr("Sem cartas")
                                              : (state == ImageCache::State::Loading ? tr("Carregando…") : QString()));
+    }
+
+    // Opções (⋮): círculo escuro com três pontos, sobre a capa
+    const QRectF button = menuButtonRect(option.rect);
+    // Retângulos dos itens estão em coordenadas do viewport da lista
+    const auto *view = qobject_cast<const QAbstractItemView *>(option.widget);
+    const bool overButton = hovered && view
+                            && button.contains(QPointF(view->viewport()->mapFromGlobal(QCursor::pos())));
+    painter->setPen(QPen(QColor(255, 255, 255, 120), 1.0));
+    painter->setBrush(overButton ? QColor(0, 0, 0, 200) : QColor(0, 0, 0, 140));
+    painter->drawEllipse(button);
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(Qt::white);
+    const qreal dotRadius = 2.2;
+    for (int i = -1; i <= 1; ++i)
+        painter->drawEllipse(QPointF(button.center().x(), button.center().y() + i * 6.0), dotRadius, dotRadius);
+
+    // Favorito: estrela dourada no canto oposto
+    if (index.data(FavoriteRole).toBool()) {
+        const QRectF badge(cover.left() + 4, button.top(), button.width(), button.height());
+        painter->setPen(QPen(QColor(255, 255, 255, 120), 1.0));
+        painter->setBrush(QColor(0, 0, 0, 140));
+        painter->drawEllipse(badge);
+        QPolygonF star;
+        const QPointF c = badge.center();
+        for (int i = 0; i < 10; ++i) {
+            const qreal radius = (i % 2 == 0) ? 9.0 : 3.8;
+            const qreal angle = qDegreesToRadians(-90.0 + i * 36.0);
+            star << QPointF(c.x() + radius * qCos(angle), c.y() + radius * qSin(angle));
+        }
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(kGoldTop);
+        painter->drawPolygon(star);
     }
 
     // Nome e contagem

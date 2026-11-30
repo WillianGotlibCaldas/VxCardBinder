@@ -16,8 +16,12 @@ class DeckRepository
 public:
     explicit DeckRepository(QSqlDatabase db);
 
-    // Mais recentes primeiro
+    // Favoritos primeiro; depois, os mais recentes
     QList<domain::DeckSummary> listDecks() const;
+    // Não muda a data do deck (a ordem dentro do grupo continua a mesma)
+    bool setFavorite(qint64 deckId, bool favorite);
+    // Deck novo com o nome dado e as mesmas cartas (não favorito); 0 em caso de erro
+    qint64 duplicateDeck(qint64 deckId, const QString &name);
     // Id do deck novo; 0 em caso de erro
     qint64 createDeck(const QString &name);
     bool renameDeck(qint64 deckId, const QString &name);

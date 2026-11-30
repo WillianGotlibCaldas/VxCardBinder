@@ -149,6 +149,43 @@ private slots:
         QCOMPARE(decks.first().name, QStringLiteral("Dragapult ex"));
     }
 
+    void favoritesComeFirstAndDuplicateCopiesCards()
+    {
+        storage::DeckRepository repo(m_db.connection());
+        const qint64 older = repo.createDeck(QStringLiteral("Antigo"));
+        const qint64 newer = repo.createDeck(QStringLiteral("Novo"));
+        QCOMPARE(repo.listDecks().first().id, newer);
+
+        QVERIFY(repo.setFavorite(older, true));
+        QList<domain::DeckSummary> decks = repo.listDecks();
+        QCOMPARE(decks.first().id, older);
+        QVERIFY(decks.first().favorite);
+        QVERIFY(!decks.last().favorite);
+
+        const QString key = domain::ownedKey(QStringLiteral("sv1-1"), domain::VariantNormal);
+        QVERIFY(repo.saveCards(older, {{key, 3}}, {key}));
+        const qint64 copy = repo.duplicateDeck(older, QStringLiteral("Antigo (cópia)"));
+        QVERIFY2(copy > 0, qPrintable(repo.lastError()));
+        QCOMPARE(repo.loadCards(copy), (domain::DeckQuantities{{key, 3}}));
+
+        decks = repo.listDecks();
+        QCOMPARE(decks.size(), 3);
+        for (const domain::DeckSummary &deck : decks) {
+            if (deck.id == copy) {
+                QCOMPARE(deck.name, QStringLiteral("Antigo (cópia)"));
+                QVERIFY(!deck.favorite); // a cópia não herda o favorito
+                QCOMPARE(deck.coverCardId, QStringLiteral("sv1-1"));
+                QCOMPARE(deck.cardCount, 3);
+            }
+        }
+
+        // Mudar o original não mexe na cópia
+        QVERIFY(repo.saveCards(older, {}, {}));
+        QCOMPARE(repo.loadCards(copy).value(key), 3);
+
+        QCOMPARE(repo.duplicateDeck(9999, QStringLiteral("x")), qint64(0));
+    }
+
     void saveAndLoadCardsKeepsOrderAndCover()
     {
         storage::DeckRepository repo(m_db.connection());
