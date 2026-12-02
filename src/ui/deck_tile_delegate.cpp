@@ -2,6 +2,7 @@
 
 #include "domain/deck.h"
 #include "ui/image_cache.h"
+#include "ui/type_icon.h"
 
 #include <QAbstractItemView>
 #include <QCursor>
@@ -133,13 +134,41 @@ void DeckTileDelegate::paintDeckTile(QPainter *painter, const QStyleOptionViewIt
     painter->setBrush(QColor(0, 0, 0, 50));
     painter->drawRoundedRect(tile.translated(0, 3), kRadius, kRadius);
 
-    QLinearGradient box(tile.topLeft(), tile.bottomLeft());
-    box.setColorAt(0.0, hovered ? kBoxTop.lighter(115) : kBoxTop);
-    box.setColorAt(1.0, kBoxBottom);
-    painter->setBrush(box);
-    painter->setPen(QPen(selected ? option.palette.highlight().color() : kBoxBottom.darker(130),
-                         selected ? 3.0 : 1.5));
+    // Cores do deck (tipo elemental): uma cor ou duas divididas na diagonal;
+    // sem cor, o azul padrão
+    QList<QColor> colors;
+    for (const QVariant &value : index.data(ColorsRole).toList())
+        colors << elementColor(static_cast<domain::ElementType>(value.toInt()));
+    QColor border = kBoxBottom.darker(130);
+    if (colors.isEmpty()) {
+        QLinearGradient box(tile.topLeft(), tile.bottomLeft());
+        box.setColorAt(0.0, hovered ? kBoxTop.lighter(115) : kBoxTop);
+        box.setColorAt(1.0, kBoxBottom);
+        painter->setBrush(box);
+    } else {
+        const QColor first = hovered ? colors.first().lighter(112) : colors.first();
+        const QColor second = colors.size() > 1 ? (hovered ? colors.at(1).lighter(112) : colors.at(1)) : first;
+        QLinearGradient box(tile.topLeft(), tile.bottomRight());
+        box.setColorAt(0.0, first);
+        box.setColorAt(0.47, first);
+        box.setColorAt(0.53, second);
+        box.setColorAt(1.0, second);
+        painter->setBrush(box);
+        border = colors.first().darker(160);
+    }
+    painter->setPen(QPen(selected ? option.palette.highlight().color() : border, selected ? 3.0 : 1.5));
     painter->drawRoundedRect(tile, kRadius, kRadius);
+    if (!colors.isEmpty()) {
+        // Escurece embaixo: nome e contagem em branco seguem legíveis em
+        // cores claras (Elétrico, Incolor)
+        QLinearGradient shade(tile.topLeft(), tile.bottomLeft());
+        shade.setColorAt(0.0, QColor(0, 0, 0, 0));
+        shade.setColorAt(0.55, QColor(0, 0, 0, 40));
+        shade.setColorAt(1.0, QColor(0, 0, 0, 150));
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(shade);
+        painter->drawRoundedRect(tile, kRadius, kRadius);
+    }
 
     // Capa: parte de cima da primeira carta (a arte), recortada
     const QRectF cover(tile.left() + kPadding, tile.top() + kPadding, tile.width() - 2 * kPadding, kCoverHeight);

@@ -426,8 +426,8 @@ private slots:
         };
 
         clickOptions(1, QStringLiteral("Duplicar"));
-        QCOMPARE(offered, (QStringList{QStringLiteral("★ Favoritar"), QStringLiteral("Duplicar"),
-                                       QStringLiteral("Remover…")}));
+        QCOMPARE(offered, (QStringList{QStringLiteral("★ Favoritar"), QStringLiteral("Cor do deck"),
+                                       QStringLiteral("Duplicar"), QStringLiteral("Remover…")}));
         QCOMPARE(opened.count(), 0); // o ⋮ não abre o deck
         QCOMPARE(list->count(), 3);
         // Cópia é a mais recente: vem logo depois de "Criar Deck"
@@ -452,6 +452,70 @@ private slots:
         clickOptions(list->count() - 1, QStringLiteral("Remover"));
         QCOMPARE(list->count(), 3);
         QCOMPARE(m_decks->listDecks().size(), 2);
+    }
+
+    void deckColorFromOptionsMenu()
+    {
+        DeckListPage page(m_decks.get(), &m_model, m_images.get());
+        page.resize(1280, 800);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        page.reload();
+        auto *list = page.findChild<QListWidget *>();
+        QVERIFY(list->count() >= 2);
+        const qint64 deckId = list->item(1)->data(ui::DeckTileDelegate::DeckIdRole).toLongLong();
+
+        // Escolhe uma ação do submenu "Cor do deck" pelo objectName
+        QString chosen;
+        QStringList checked;
+        page.setMenuRunner([&](QMenu *menu, const QPoint &) {
+            auto *colors = menu->findChild<QMenu *>(QStringLiteral("deckColorMenu"));
+            QVERIFY(colors);
+            checked.clear();
+            for (QAction *action : colors->actions()) {
+                if (action->isChecked())
+                    checked << action->text();
+            }
+            for (QAction *action : colors->actions()) {
+                if (action->objectName() == chosen || action->text() == chosen) {
+                    action->trigger();
+                    return;
+                }
+            }
+        });
+        auto pick = [&](const QString &action) {
+            chosen = action;
+            for (int row = 0; row < list->count(); ++row) {
+                if (list->item(row)->data(ui::DeckTileDelegate::DeckIdRole).toLongLong() == deckId) {
+                    const QRect button = ui::DeckTileDelegate::menuButtonRect(list->visualItemRect(list->item(row)));
+                    QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, button.center());
+                    return;
+                }
+            }
+            QFAIL("deck sumiu da lista");
+        };
+        auto colorsOf = [&] {
+            for (const domain::DeckSummary &deck : m_decks->listDecks()) {
+                if (deck.id == deckId)
+                    return deck.colors;
+            }
+            return QList<domain::ElementType>{};
+        };
+        using domain::ElementType;
+
+        pick(QStringLiteral("color:lightning"));
+        QCOMPARE(checked, QStringList{QStringLiteral("Sem cor")}); // começa sem cor
+        pick(QStringLiteral("color:psychic"));
+        QCOMPARE(colorsOf(), (QList<ElementType>{ElementType::Lightning, ElementType::Psychic}));
+        shot(&page, QStringLiteral("6-lista-cores"));
+        // Terceira cor troca a segunda; marcar de novo desmarca
+        pick(QStringLiteral("color:fire"));
+        QCOMPARE(colorsOf(), (QList<ElementType>{ElementType::Lightning, ElementType::Fire}));
+        QCOMPARE(checked, (QStringList{QStringLiteral("Elétrico"), QStringLiteral("Psíquico")}));
+        pick(QStringLiteral("color:lightning"));
+        QCOMPARE(colorsOf(), QList<ElementType>{ElementType::Fire});
+        pick(QStringLiteral("Sem cor"));
+        QVERIFY(colorsOf().isEmpty());
     }
 
 private:

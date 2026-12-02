@@ -24,6 +24,7 @@ const QStringList kMigrations = {
     QStringLiteral(":/vx/storage/migrations/011_decks.sql"),
     QStringLiteral(":/vx/storage/migrations/012_deck_favorito.sql"),
     QStringLiteral(":/vx/storage/migrations/013_formato_do_deck.sql"),
+    QStringLiteral(":/vx/storage/migrations/014_cores_do_deck.sql"),
 };
 
 void setError(QString *error, const QString &message)

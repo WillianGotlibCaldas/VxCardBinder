@@ -20,9 +20,13 @@ public:
     QList<domain::DeckSummary> listDecks() const;
     // Não muda a data do deck (a ordem dentro do grupo continua a mesma)
     bool setFavorite(qint64 deckId, bool favorite);
+    // Cores do bloco na lista (até domain::kMaxDeckColors; o resto é
+    // ignorado; vazio = sem cor). Não muda a data do deck.
+    bool setColors(qint64 deckId, const QList<domain::ElementType> &colors);
     // Formato do deck (Padrão, Expandido ou Livre)
     bool setFormat(qint64 deckId, domain::DeckFormat format);
-    // Deck novo com o nome dado e as mesmas cartas (não favorito); 0 em caso de erro
+    // Deck novo com o nome dado, as mesmas cartas, formato e cores (não
+    // favorito); 0 em caso de erro
     qint64 duplicateDeck(qint64 deckId, const QString &name);
     // Id do deck novo; 0 em caso de erro
     qint64 createDeck(const QString &name);

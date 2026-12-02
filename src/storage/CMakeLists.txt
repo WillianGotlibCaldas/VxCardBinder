@@ -33,4 +33,5 @@ qt_add_resources(vx_storage "vx_storage_migrations"
         migrations/011_decks.sql
         migrations/012_deck_favorito.sql
         migrations/013_formato_do_deck.sql
+        migrations/014_cores_do_deck.sql
 )

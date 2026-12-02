@@ -359,6 +359,33 @@ private slots:
         QCOMPARE(decks.first().name, QStringLiteral("Dragapult ex"));
     }
 
+    void deckColorsStartEmptyAndAreCopied()
+    {
+        using domain::ElementType;
+        storage::DeckRepository repo(m_db.connection());
+        const qint64 deck = repo.createDeck(QStringLiteral("Elétrico e Psíquico"));
+        QVERIFY(repo.listDecks().first().colors.isEmpty()); // deck novo: sem cor
+        const QString updatedAt = repo.listDecks().first().updatedAt;
+
+        QVERIFY2(repo.setColors(deck, {ElementType::Lightning, ElementType::Psychic}), qPrintable(repo.lastError()));
+        domain::DeckSummary summary = repo.listDecks().first();
+        QCOMPARE(summary.colors, (QList<ElementType>{ElementType::Lightning, ElementType::Psychic}));
+        QCOMPARE(summary.updatedAt, updatedAt); // cor não muda a ordem da lista
+
+        // Só as duas primeiras valem
+        QVERIFY(repo.setColors(deck, {ElementType::Fire, ElementType::Water, ElementType::Grass}));
+        QCOMPARE(repo.listDecks().first().colors, (QList<ElementType>{ElementType::Fire, ElementType::Water}));
+
+        const qint64 copy = repo.duplicateDeck(deck, QStringLiteral("Cópia"));
+        QVERIFY2(copy > 0, qPrintable(repo.lastError()));
+        for (const domain::DeckSummary &item : repo.listDecks())
+            QCOMPARE(item.colors, (QList<ElementType>{ElementType::Fire, ElementType::Water}));
+
+        QVERIFY(repo.setColors(deck, {}));
+        for (const domain::DeckSummary &item : repo.listDecks())
+            QCOMPARE(item.colors.isEmpty(), item.id == deck);
+    }
+
     void favoritesComeFirstAndDuplicateCopiesCards()
     {
         storage::DeckRepository repo(m_db.connection());
