@@ -4,7 +4,9 @@
 #include "ui/card_list_model.h"
 #include "ui/deck_tile_delegate.h"
 #include "ui/image_cache.h"
+#include "ui/type_icon.h"
 
+#include <QAction>
 #include <QInputDialog>
 #include <QLabel>
 #include <QListWidget>
@@ -88,6 +90,10 @@ void DeckListPage::reload()
         item->setData(DeckTileDelegate::DeckIdRole, deck.id);
         item->setData(DeckTileDelegate::CardCountRole, deck.cardCount);
         item->setData(DeckTileDelegate::FavoriteRole, deck.favorite);
+        QVariantList colors;
+        for (const vx::domain::ElementType color : deck.colors)
+            colors << int(color);
+        item->setData(DeckTileDelegate::ColorsRole, colors);
         if (!deck.coverCardId.isEmpty()) {
             const QModelIndex card = m_cards->indexOfCard(deck.coverCardId, 0);
             if (card.isValid())
@@ -201,6 +207,28 @@ void DeckListPage::fillDeckMenu(QMenu *menu, QListWidgetItem *item, bool full)
     const bool favorite = item->data(DeckTileDelegate::FavoriteRole).toBool();
     menu->addAction(favorite ? tr("☆ Remover dos favoritos") : tr("★ Favoritar"), this,
                     withItem(&DeckListPage::toggleFavorite));
+
+    // Cor do deck: até duas, pelo tipo elemental (ex.: Elétrico + Psíquico)
+    QList<int> current;
+    for (const QVariant &value : item->data(DeckTileDelegate::ColorsRole).toList())
+        current << value.toInt();
+    QMenu *colorMenu = menu->addMenu(tr("Cor do deck"));
+    colorMenu->setObjectName(QStringLiteral("deckColorMenu"));
+    auto *hint = colorMenu->addAction(tr("Escolha até %1 cores").arg(vx::domain::kMaxDeckColors));
+    hint->setEnabled(false);
+    QAction *none = colorMenu->addAction(tr("Sem cor"), this, [this, deckId] { clearDeckColors(deckId); });
+    none->setCheckable(true);
+    none->setChecked(current.isEmpty());
+    colorMenu->addSeparator();
+    for (int i = 0; i < vx::domain::kElementTypeCount; ++i) {
+        const auto element = static_cast<vx::domain::ElementType>(i);
+        QAction *action = colorMenu->addAction(vx::ui::elementIcon(element), vx::ui::elementName(element), this,
+                                               [this, deckId, i] { toggleDeckColor(deckId, i); });
+        action->setObjectName(QStringLiteral("color:") + vx::domain::elementKey(element));
+        action->setCheckable(true);
+        action->setChecked(current.contains(i));
+    }
+
     menu->addAction(tr("Duplicar"), this, withItem(&DeckListPage::duplicateDeck));
     menu->addSeparator();
     menu->addAction(tr("Remover…"), this, withItem(&DeckListPage::deleteDeck));
@@ -219,6 +247,38 @@ void DeckListPage::toggleFavorite(QListWidgetItem *item)
     const bool favorite = !item->data(DeckTileDelegate::FavoriteRole).toBool();
     if (!m_decks->setFavorite(deckIdOf(item), favorite)) {
         emit statusMessage(tr("Não foi possível mudar o favorito: %1").arg(m_decks->lastError()));
+        return;
+    }
+    reload();
+}
+
+void DeckListPage::toggleDeckColor(qint64 deckId, int element)
+{
+    QList<vx::domain::ElementType> colors;
+    for (int row = 0; row < m_list->count(); ++row) {
+        if (deckIdOf(m_list->item(row)) != deckId)
+            continue;
+        for (const QVariant &value : m_list->item(row)->data(DeckTileDelegate::ColorsRole).toList())
+            colors << static_cast<vx::domain::ElementType>(value.toInt());
+    }
+    const auto chosen = static_cast<vx::domain::ElementType>(element);
+    if (colors.contains(chosen))
+        colors.removeAll(chosen);
+    else if (colors.size() < vx::domain::kMaxDeckColors)
+        colors << chosen;
+    else
+        colors.last() = chosen; // já tem duas: troca a segunda
+    if (!m_decks->setColors(deckId, colors)) {
+        emit statusMessage(tr("Não foi possível mudar a cor do deck: %1").arg(m_decks->lastError()));
+        return;
+    }
+    reload();
+}
+
+void DeckListPage::clearDeckColors(qint64 deckId)
+{
+    if (!m_decks->setColors(deckId, {})) {
+        emit statusMessage(tr("Não foi possível mudar a cor do deck: %1").arg(m_decks->lastError()));
         return;
     }
     reload();

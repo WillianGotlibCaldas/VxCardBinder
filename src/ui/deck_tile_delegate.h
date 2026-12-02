@@ -20,6 +20,8 @@ public:
         CardCountRole,
         CoverImageRole, // URL base da imagem da capa (formato TCGdex)
         FavoriteRole,   // bool: estrela no canto superior esquerdo
+        ColorsRole,     // QVariantList de domain::ElementType (int): cor da caixa;
+                        // vazio = azul padrão, 1 = uma cor, 2 = dividida na diagonal
     };
 
     explicit DeckTileDelegate(ImageCache *images, QObject *parent = nullptr);

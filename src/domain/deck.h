@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QHash>
+#include <QList>
 #include <QString>
 #include <QStringList>
 #include <QtGlobal>
@@ -372,6 +373,31 @@ struct DeckSummary
     QString updatedAt;     // "aaaa-mm-dd hh:mm:ss" (UTC, do SQLite)
     bool favorite = false; // favoritos vêm primeiro na lista
     DeckFormat format = DeckFormat::Standard;
+    // Cores do bloco na lista (até kMaxDeckColors, pelo tipo elemental); vazio = sem cor
+    QList<ElementType> colors;
 };
+
+constexpr int kMaxDeckColors = 2;
+
+// Tipo elemental <-> valor guardado no banco ("fire", "psychic"...)
+inline QString elementKey(ElementType element)
+{
+    static const char *const keys[kElementTypeCount] = {"grass",    "fire",     "water", "lightning",
+                                                        "psychic",  "fighting", "darkness", "metal",
+                                                        "fairy",    "dragon",   "colorless"};
+    return QString::fromLatin1(keys[int(element)]);
+}
+
+// Valor desconhecido ou vazio = false
+inline bool elementFromKey(const QString &key, ElementType *element)
+{
+    for (int i = 0; i < kElementTypeCount; ++i) {
+        if (elementKey(static_cast<ElementType>(i)) == key) {
+            *element = static_cast<ElementType>(i);
+            return true;
+        }
+    }
+    return false;
+}
 
 } // namespace vx::domain

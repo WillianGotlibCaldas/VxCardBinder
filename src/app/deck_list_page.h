@@ -53,6 +53,9 @@ private:
     void fillDeckMenu(QMenu *menu, QListWidgetItem *item, bool full);
     void runMenu(QMenu *menu, const QPoint &globalPos);
     void toggleFavorite(QListWidgetItem *item);
+    // Marca/desmarca uma cor do deck (até duas; a terceira troca a segunda)
+    void toggleDeckColor(qint64 deckId, int element);
+    void clearDeckColors(qint64 deckId);
     void duplicateDeck(QListWidgetItem *item);
     void renameDeck(QListWidgetItem *item);
     void deleteDeck(QListWidgetItem *item);

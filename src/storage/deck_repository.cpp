@@ -39,7 +39,7 @@ QList<domain::DeckSummary> DeckRepository::listDecks() const
     if (!query.exec(QStringLiteral(
             "SELECT d.id, d.name, d.cover_card_id, d.updated_at,"
             "       COALESCE((SELECT SUM(c.quantity) FROM deck_cards c WHERE c.deck_id = d.id), 0),"
-            "       d.favorite, d.format"
+            "       d.favorite, d.format, d.color1, d.color2"
             " FROM decks d ORDER BY d.favorite DESC, d.updated_at DESC, d.id DESC"))) {
         m_lastError = query.lastError().text();
         return decks;
@@ -53,6 +53,11 @@ QList<domain::DeckSummary> DeckRepository::listDecks() const
         deck.cardCount = query.value(4).toInt();
         deck.favorite = query.value(5).toBool();
         deck.format = domain::deckFormatFromKey(query.value(6).toString());
+        for (int column : {7, 8}) {
+            domain::ElementType color;
+            if (domain::elementFromKey(query.value(column).toString(), &color) && !deck.colors.contains(color))
+                deck.colors << color;
+        }
         decks << deck;
     }
     return decks;
@@ -63,6 +68,24 @@ bool DeckRepository::setFormat(qint64 deckId, domain::DeckFormat format)
     QSqlQuery query(m_db);
     query.prepare(QStringLiteral("UPDATE decks SET format = :format, updated_at = datetime('now') WHERE id = :id"));
     query.bindValue(QStringLiteral(":format"), domain::deckFormatKey(format));
+    query.bindValue(QStringLiteral(":id"), deckId);
+    if (!query.exec()) {
+        m_lastError = query.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+bool DeckRepository::setColors(qint64 deckId, const QList<domain::ElementType> &colors)
+{
+    auto keyAt = [&colors](int i) {
+        return i < colors.size() && i < domain::kMaxDeckColors ? QVariant(domain::elementKey(colors.at(i)))
+                                                               : QVariant();
+    };
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral("UPDATE decks SET color1 = :color1, color2 = :color2 WHERE id = :id"));
+    query.bindValue(QStringLiteral(":color1"), keyAt(0));
+    query.bindValue(QStringLiteral(":color2"), keyAt(1));
     query.bindValue(QStringLiteral(":id"), deckId);
     if (!query.exec()) {
         m_lastError = query.lastError().text();
@@ -98,8 +121,8 @@ qint64 DeckRepository::duplicateDeck(qint64 deckId, const QString &name)
 
     QSqlQuery query(m_db);
     query.prepare(QStringLiteral(
-        "INSERT INTO decks (name, cover_card_id, format)"
-        " SELECT :name, cover_card_id, format FROM decks WHERE id = :id"));
+        "INSERT INTO decks (name, cover_card_id, format, color1, color2)"
+        " SELECT :name, cover_card_id, format, color1, color2 FROM decks WHERE id = :id"));
     query.bindValue(QStringLiteral(":name"), name);
     query.bindValue(QStringLiteral(":id"), deckId);
     if (!query.exec())
