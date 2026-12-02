@@ -13,6 +13,7 @@
 #include "storage/image_repository.h"
 #include "ui/card_delegate.h"
 #include "ui/card_list_model.h"
+#include "ui/deck_card_proxy.h"
 #include "ui/deck_tile_delegate.h"
 #include "ui/image_cache.h"
 
@@ -24,10 +25,12 @@
 #include <QListView>
 #include <QListWidget>
 #include <QNetworkAccessManager>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QToolButton>
 
 #include <memory>
 
@@ -47,7 +50,7 @@ struct FakeCard
 
 // Coleção pequena: 5 Pikachu, 1 Estádio, 2 ACE SPEC diferentes, 12 Energias
 const FakeCard kCards[] = {
-    {"sv1-1", "Pikachu", "Pokémon", "Comum", "{\"stage\":\"Básico\"}", 5},
+    {"sv1-1", "Pikachu", "Pokémon", "Comum", "{\"stage\":\"Básico\",\"types\":[\"Elétrico\"]}", 5},
     {"sv1-2", "Raichu", "Pokémon", "Rara", "{\"stage\":\"Estágio 1\"}", 0},
     {"sv1-3", "Arena de Batalha", "Treinador", "Incomum", "{\"trainerType\":\"Estádio\"}", 1},
     {"sv1-4", "Bola Mestra", "Treinador", "ACE SPEC Raro",
@@ -148,6 +151,75 @@ private slots:
         m_deckId = opened.first().at(0).toLongLong();
         QVERIFY(opened.first().at(1).toBool());
         QCOMPARE(m_decks->listDecks().first().name, QStringLiteral("Novo deck"));
+    }
+
+    void filterCollectionByIcons()
+    {
+        QVERIFY(m_deckId > 0);
+        QSettings().remove(QStringLiteral("decks/collectionNewestFirst")); // ordem padrão
+        DeckEditorPage page(m_decks.get(), &m_model, m_images.get());
+        page.resize(1280, 860);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        page.openDeck(m_deckId, true);
+
+        auto *collection = page.findChild<QListView *>(QStringLiteral("collectionView"));
+        QVERIFY(collection);
+        auto button = [&](const QString &name) {
+            auto *b = page.findChild<QToolButton *>(name);
+            if (b)
+                QTest::mouseClick(b, Qt::LeftButton);
+            return b != nullptr;
+        };
+        const QString lightning = QStringLiteral("element%1").arg(int(domain::ElementType::Lightning));
+        const QString fire = QStringLiteral("element%1").arg(int(domain::ElementType::Fire));
+        const QString energy = QStringLiteral("kind%1").arg(int(ui::DeckCardProxy::KindFilter::Energy));
+        const QString stadium = QStringLiteral("kind%1").arg(int(ui::DeckCardProxy::KindFilter::Stadium));
+        const QString aceSpec = QStringLiteral("kind%1").arg(int(ui::DeckCardProxy::KindFilter::AceSpec));
+        auto *clear = page.findChild<QToolButton *>(QStringLiteral("clearIconFilters"));
+        QVERIFY(clear);
+        QVERIFY(clear->isHidden());
+
+        QCOMPARE(collection->model()->rowCount(), 5);
+        // Elétrico: Pikachu e a Energia de Raio
+        QVERIFY(button(lightning));
+        QCOMPARE(collection->model()->rowCount(), 2);
+        QVERIFY(!clear->isHidden());
+        // Elétrico + Energias: só a Energia
+        QVERIFY(button(energy));
+        QCOMPARE(collection->model()->rowCount(), 1);
+        QVERIFY(find(collection->model(), QStringLiteral("Energia de Raio")).isValid());
+        // Fogo junto (basta um tipo casar): continua só a de Raio
+        QVERIFY(button(fire));
+        QCOMPARE(collection->model()->rowCount(), 1);
+
+        // Limpar volta tudo
+        QTest::mouseClick(clear, Qt::LeftButton);
+        QCOMPARE(collection->model()->rowCount(), 5);
+        QVERIFY(clear->isHidden());
+
+        // Ginásio ou ACE SPEC: Arena de Batalha, Bola Mestra, Capa de Herói
+        QVERIFY(button(stadium));
+        QVERIFY(button(aceSpec));
+        QCOMPARE(collection->model()->rowCount(), 3);
+        QVERIFY(button(stadium)); // desmarca
+        QCOMPARE(collection->model()->rowCount(), 2);
+        QVERIFY(button(aceSpec));
+
+        // Botão de ordem alterna o texto e vale para a próxima abertura
+        auto *order = page.findChild<QToolButton *>(QStringLiteral("collectionOrder"));
+        QVERIFY(order);
+        QCOMPARE(order->text(), QStringLiteral("Mais antigas primeiro"));
+        QTest::mouseClick(order, Qt::LeftButton);
+        QCOMPARE(order->text(), QStringLiteral("Mais novas primeiro"));
+        QCOMPARE(collection->model()->rowCount(), 5);
+        {
+            DeckEditorPage reopened(m_decks.get(), &m_model, m_images.get());
+            QCOMPARE(reopened.findChild<QToolButton *>(QStringLiteral("collectionOrder"))->text(),
+                     QStringLiteral("Mais novas primeiro"));
+        }
+        QTest::mouseClick(order, Qt::LeftButton);
+        QCOMPARE(order->text(), QStringLiteral("Mais antigas primeiro"));
     }
 
     void buildDeckAndCountStats()

@@ -8,6 +8,7 @@
 #include "ui/deck_card_proxy.h"
 #include "ui/deck_contents.h"
 #include "ui/image_cache.h"
+#include "ui/type_icon.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -27,8 +28,10 @@
 #include <QShortcut>
 #include <QSlider>
 #include <QSplitter>
+#include <QStyle>
 #include <QStackedLayout>
 #include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 
@@ -52,6 +55,7 @@ const QColor kUnknownColor(0x8A, 0x8A, 0x8A);
 
 // Tamanho das cartas escolhido por último (vale para todos os decks)
 const QString kCardScaleKey = QStringLiteral("decks/cardScale");
+const QString kCollectionOrderKey = QStringLiteral("decks/collectionNewestFirst");
 constexpr int kScaleWheelStep = 5; // % por "dente" da roda com Ctrl
 constexpr int kGridSpacing = 12;
 
@@ -186,6 +190,7 @@ DeckEditorPage::DeckEditorPage(vx::storage::DeckRepository *decks, vx::ui::CardL
 
     const int savedScale = QSettings().value(kCardScaleKey, kDefaultCardScale).toInt();
     setCardScale(savedScale);
+    setCollectionNewestFirst(QSettings().value(kCollectionOrderKey, false).toBool());
     setDirty(false);
 }
 
@@ -418,9 +423,14 @@ QWidget *DeckEditorPage::createStatsPanel()
 QWidget *DeckEditorPage::createCollectionBar()
 {
     auto *bar = new QWidget(this);
-    auto *layout = new QHBoxLayout(bar);
-    layout->setContentsMargins(0, 4, 0, 0);
+    auto *column = new QVBoxLayout(bar);
+    column->setContentsMargins(0, 4, 0, 0);
+    column->setSpacing(4);
+    auto *layout = new QHBoxLayout;
+    layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
+    column->addLayout(layout);
+    column->addWidget(createIconFilterBar(bar));
 
     layout->addWidget(boldLabel(tr("Minha coleção"), bar, 2));
     m_collectionCount = new QLabel(bar);
@@ -439,25 +449,6 @@ QWidget *DeckEditorPage::createCollectionBar()
     connect(m_search, &QLineEdit::textChanged, searchTimer, qOverload<>(&QTimer::start));
     connect(searchTimer, &QTimer::timeout, this, [this] { m_collectionProxy->setSearchText(m_search->text()); });
 
-    m_kindFilter = new QComboBox(bar);
-    // Largura pelo texto curto: a lista abre inteira mesmo assim
-    m_kindFilter->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    m_kindFilter->setMinimumContentsLength(12);
-    m_kindFilter->addItem(tr("Todos os tipos"), int(DeckCardProxy::KindFilter::All));
-    m_kindFilter->addItem(tr("Pokémon"), int(DeckCardProxy::KindFilter::Pokemon));
-    m_kindFilter->addItem(tr("Pokémon Básicos"), int(DeckCardProxy::KindFilter::BasicPokemon));
-    m_kindFilter->addItem(tr("Treinadores"), int(DeckCardProxy::KindFilter::Trainer));
-    m_kindFilter->addItem(tr("Apoiadores"), int(DeckCardProxy::KindFilter::Supporter));
-    m_kindFilter->addItem(tr("Itens"), int(DeckCardProxy::KindFilter::Item));
-    m_kindFilter->addItem(tr("Ferramentas"), int(DeckCardProxy::KindFilter::Tool));
-    m_kindFilter->addItem(tr("Ginásios"), int(DeckCardProxy::KindFilter::Stadium));
-    m_kindFilter->addItem(tr("ACE SPEC"), int(DeckCardProxy::KindFilter::AceSpec));
-    m_kindFilter->addItem(tr("Energias"), int(DeckCardProxy::KindFilter::Energy));
-    connect(m_kindFilter, &QComboBox::currentIndexChanged, this, [this] {
-        m_collectionProxy->setKindFilter(
-            static_cast<DeckCardProxy::KindFilter>(m_kindFilter->currentData().toInt()));
-    });
-
     m_showAll = new QCheckBox(tr("Mostrar cartas que não tenho"), bar);
     m_showAll->setToolTip(tr("Inclui todo o catálogo, sem limitar às cópias da sua coleção"));
     connect(m_showAll, &QCheckBox::toggled, this, [this](bool on) { m_collectionProxy->setShowAllCards(on); });
@@ -469,10 +460,127 @@ QWidget *DeckEditorPage::createCollectionBar()
             [this](bool on) { m_collectionProxy->setOnlyDeckFormat(on); });
 
     layout->addWidget(m_search);
-    layout->addWidget(m_kindFilter);
     layout->addWidget(m_onlyFormat);
     layout->addWidget(m_showAll);
     return bar;
+}
+
+QWidget *DeckEditorPage::createIconFilterBar(QWidget *parent)
+{
+    // Ícones marcáveis: dentro de cada grupo basta casar um; entre os grupos
+    // (tipo elemental e grupo da carta) valem os dois
+    auto *bar = new QWidget(parent);
+    bar->setObjectName(QStringLiteral("iconFilters"));
+    auto *layout = new QHBoxLayout(bar);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(2);
+
+    auto makeButton = [this, bar](const QIcon &icon, const QString &name, const QString &objectName) {
+        auto *button = new QToolButton(bar);
+        button->setObjectName(objectName);
+        button->setIcon(icon);
+        button->setIconSize(QSize(22, 22));
+        button->setCheckable(true);
+        button->setAutoRaise(true);
+        button->setToolTip(name);
+        button->setAccessibleName(name);
+        connect(button, &QToolButton::toggled, this, &DeckEditorPage::updateIconFilters);
+        return button;
+    };
+
+    layout->addWidget(new QLabel(tr("Tipo:"), bar));
+    for (int i = 0; i < vx::domain::kElementTypeCount; ++i) {
+        const auto element = static_cast<vx::domain::ElementType>(i);
+        auto *button = makeButton(vx::ui::elementIcon(element), vx::ui::elementName(element),
+                                  QStringLiteral("element%1").arg(i));
+        button->setProperty("filterBit", int(vx::domain::elementBit(element)));
+        m_elementButtons.append(button);
+        layout->addWidget(button);
+    }
+
+    auto *separator = new QFrame(bar);
+    separator->setFrameShape(QFrame::VLine);
+    separator->setFrameShadow(QFrame::Sunken);
+    layout->addSpacing(6);
+    layout->addWidget(separator);
+    layout->addSpacing(6);
+
+    layout->addWidget(new QLabel(tr("Carta:"), bar));
+    for (int i = 0; i < DeckCardProxy::kKindFilterCount; ++i) {
+        const auto kind = static_cast<DeckCardProxy::KindFilter>(i);
+        auto *button = makeButton(vx::ui::kindFilterIcon(kind), vx::ui::kindFilterName(kind),
+                                  QStringLiteral("kind%1").arg(i));
+        button->setProperty("filterBit", qlonglong(DeckCardProxy::kindBit(kind)));
+        m_kindButtons.append(button);
+        layout->addWidget(button);
+    }
+
+    layout->addSpacing(6);
+    auto *separator2 = new QFrame(bar);
+    separator2->setFrameShape(QFrame::VLine);
+    separator2->setFrameShadow(QFrame::Sunken);
+    layout->addWidget(separator2);
+    layout->addSpacing(6);
+
+    // Ordem da coleção: um clique alterna entre mais antigas e mais novas
+    m_orderButton = new QToolButton(bar);
+    m_orderButton->setObjectName(QStringLiteral("collectionOrder"));
+    m_orderButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_orderButton->setAutoRaise(true);
+    connect(m_orderButton, &QToolButton::clicked, this, [this] {
+        const bool newest = m_collectionProxy->collectionOrder() != DeckCardProxy::CollectionOrder::NewestFirst;
+        setCollectionNewestFirst(newest);
+        QSettings().setValue(kCollectionOrderKey, newest);
+    });
+    layout->addWidget(m_orderButton);
+
+    layout->addSpacing(6);
+    m_clearFilters = new QToolButton(bar);
+    m_clearFilters->setObjectName(QStringLiteral("clearIconFilters"));
+    m_clearFilters->setText(tr("Limpar filtros"));
+    m_clearFilters->setAutoRaise(true);
+    m_clearFilters->setVisible(false);
+    connect(m_clearFilters, &QToolButton::clicked, this, [this] {
+        for (QToolButton *button : std::as_const(m_elementButtons)) {
+            const QSignalBlocker block(button);
+            button->setChecked(false);
+        }
+        for (QToolButton *button : std::as_const(m_kindButtons)) {
+            const QSignalBlocker block(button);
+            button->setChecked(false);
+        }
+        updateIconFilters();
+    });
+    layout->addWidget(m_clearFilters);
+    layout->addStretch();
+    return bar;
+}
+
+void DeckEditorPage::setCollectionNewestFirst(bool newest)
+{
+    m_collectionProxy->setCollectionOrder(newest ? DeckCardProxy::CollectionOrder::NewestFirst
+                                                 : DeckCardProxy::CollectionOrder::OldestFirst);
+    m_orderButton->setText(newest ? tr("Mais novas primeiro") : tr("Mais antigas primeiro"));
+    m_orderButton->setIcon(style()->standardIcon(newest ? QStyle::SP_ArrowDown : QStyle::SP_ArrowUp));
+    m_orderButton->setToolTip(newest ? tr("Coleções da mais nova para a mais antiga. Clique para inverter.")
+                                     : tr("Coleções da mais antiga para a mais nova. Clique para inverter."));
+}
+
+void DeckEditorPage::updateIconFilters()
+{
+    quint16 elements = 0;
+    for (const QToolButton *button : std::as_const(m_elementButtons)) {
+        if (button->isChecked())
+            elements |= quint16(button->property("filterBit").toUInt());
+    }
+    quint32 kinds = 0;
+    for (const QToolButton *button : std::as_const(m_kindButtons)) {
+        if (button->isChecked())
+            kinds |= quint32(button->property("filterBit").toULongLong());
+    }
+    m_collectionProxy->setElementFilters(elements);
+    m_collectionProxy->setKindFilters(kinds);
+    m_clearFilters->setVisible(elements != 0 || kinds != 0);
 }
 
 void DeckEditorPage::setCardScale(int percent)

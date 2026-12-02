@@ -22,8 +22,10 @@ class DeckCardProxy : public QSortFilterProxyModel
 public:
     enum class Mode { Deck, Collection };
 
-    // Filtro por tipo da grade da coleção
-    enum class KindFilter { All, Pokemon, BasicPokemon, Trainer, Supporter, Item, Tool, Stadium, Energy, AceSpec };
+    // Filtro por grupo da grade da coleção (um bit por valor em setKindFilters)
+    enum class KindFilter { Pokemon, BasicPokemon, Trainer, Supporter, Item, Tool, Stadium, AceSpec, Energy };
+    static constexpr int kKindFilterCount = 9;
+    static constexpr quint32 kindBit(KindFilter kind) { return 1u << int(kind); }
 
     DeckCardProxy(Mode mode, DeckContents *contents, QObject *parent = nullptr);
 
@@ -32,9 +34,19 @@ public:
     bool showAllCards() const { return m_showAll; }
     // Coleção: parte do nome (sem diferenciar maiúsculas)
     void setSearchText(const QString &text);
-    void setKindFilter(KindFilter filter);
+    // Coleção: grupos marcados (bits de kindBit). Basta casar um; 0 = todos
+    void setKindFilters(quint32 kinds);
+    // Coleção: tipos elementais marcados (bits de domain::elementBit). Basta
+    // casar um; 0 = todos. Treinadores não têm tipo: somem com algum marcado.
+    void setElementFilters(quint16 elements);
     // Coleção: esconde as cartas que a fonte diz não valerem no formato do deck
     void setOnlyDeckFormat(bool only);
+
+    // Ordem da grade da coleção pela data das coleções (o catálogo já vem da
+    // mais antiga para a mais nova). Dentro da coleção, sempre pelo número.
+    enum class CollectionOrder { OldestFirst, NewestFirst };
+    void setCollectionOrder(CollectionOrder order);
+    CollectionOrder collectionOrder() const { return m_order; }
 
     // Cópias da coleção ainda fora do deck (linha desta grade ou do catálogo);
     // < 0 = sem limite (mostrando todas as cartas)
@@ -53,14 +65,16 @@ protected:
 
 private:
     void onContentsChanged();
-    bool matchesKind(const domain::DeckCardType &type) const;
+    static bool matchesKind(const domain::DeckCardType &type, KindFilter kind);
 
     Mode m_mode;
     DeckContents *m_contents;
     bool m_showAll = false;
     QString m_search;
-    KindFilter m_kind = KindFilter::All;
+    quint32 m_kinds = 0;
+    quint16 m_elements = 0;
     bool m_onlyFormat = false;
+    CollectionOrder m_order = CollectionOrder::OldestFirst;
     domain::DeckFormat m_filteredFormat = domain::DeckFormat::Standard;
 };
 

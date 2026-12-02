@@ -89,20 +89,27 @@ void DeckCardProxy::setSearchText(const QString &text)
     endFilterChange(Direction::Rows);
 }
 
-void DeckCardProxy::setKindFilter(KindFilter filter)
+void DeckCardProxy::setKindFilters(quint32 kinds)
 {
-    if (filter == m_kind)
+    if (kinds == m_kinds)
         return;
     beginFilterChange();
-    m_kind = filter;
+    m_kinds = kinds;
     endFilterChange(Direction::Rows);
 }
 
-bool DeckCardProxy::matchesKind(const domain::DeckCardType &type) const
+void DeckCardProxy::setElementFilters(quint16 elements)
 {
-    switch (m_kind) {
-    case KindFilter::All:
-        return true;
+    if (elements == m_elements)
+        return;
+    beginFilterChange();
+    m_elements = elements;
+    endFilterChange(Direction::Rows);
+}
+
+bool DeckCardProxy::matchesKind(const domain::DeckCardType &type, KindFilter kind)
+{
+    switch (kind) {
     case KindFilter::Pokemon:
         return type.kind == domain::DeckCardKind::Pokemon;
     case KindFilter::BasicPokemon:
@@ -132,6 +139,18 @@ void DeckCardProxy::setOnlyDeckFormat(bool only)
     beginFilterChange();
     m_onlyFormat = only;
     endFilterChange(Direction::Rows);
+}
+
+void DeckCardProxy::setCollectionOrder(CollectionOrder order)
+{
+    if (m_mode != Mode::Collection || order == m_order)
+        return;
+    m_order = order;
+    // Mais antigas = ordem do catálogo: sem ordenar (mais barato)
+    if (order == CollectionOrder::OldestFirst)
+        sort(-1);
+    else
+        sort(0);
 }
 
 int DeckCardProxy::available(const QModelIndex &index) const
@@ -181,13 +200,28 @@ bool DeckCardProxy::filterAcceptsRow(int sourceRow, const QModelIndex &sourcePar
     const domain::DeckCardType type = m_contents->cardType(cardIdOf(index));
     if (m_onlyFormat && type.legality(m_contents->format()) == domain::Legality::NotLegal)
         return false;
-    return m_kind == KindFilter::All || matchesKind(type);
+    if (m_elements != 0 && (type.elements & m_elements) == 0)
+        return false;
+    if (m_kinds == 0)
+        return true;
+    for (int i = 0; i < kKindFilterCount; ++i) {
+        const auto kind = static_cast<KindFilter>(i);
+        if ((m_kinds & kindBit(kind)) && matchesKind(type, kind))
+            return true;
+    }
+    return false;
 }
 
 bool DeckCardProxy::lessThan(const QModelIndex &left, const QModelIndex &right) const
 {
-    if (m_mode != Mode::Deck)
-        return left.row() < right.row();
+    if (m_mode != Mode::Deck) {
+        if (m_order == CollectionOrder::OldestFirst)
+            return left.row() < right.row();
+        // As cartas de uma coleção são contíguas no catálogo: entre coleções
+        // diferentes, a linha maior é a coleção mais nova
+        const bool sameSet = left.data(CardListModel::SetKeyRole) == right.data(CardListModel::SetKeyRole);
+        return sameSet ? left.row() < right.row() : left.row() > right.row();
+    }
     const int leftRank = kindRank(m_contents->cardType(cardIdOf(left)).kind);
     const int rightRank = kindRank(m_contents->cardType(cardIdOf(right)).kind);
     if (leftRank != rightRank)
