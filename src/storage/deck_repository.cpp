@@ -262,12 +262,13 @@ domain::DeckCardTypes DeckRepository::loadCardTypes() const
     QSqlQuery query(m_db);
     query.setForwardOnly(true);
     // Um só json_extract com vários caminhos devolve um array JSON:
-    // [stage, trainerType, energyType, legal.standard, legal.expanded]
+    // [stage, trainerType, energyType, legal.standard, legal.expanded, types]
     if (!query.exec(QStringLiteral(
             "SELECT id, category, rarity,"
             "       CASE WHEN json_valid(source_json)"
             "            THEN json_extract(source_json, '$.stage', '$.trainerType', '$.energyType',"
-            "                              '$.legal.standard', '$.legal.expanded') END"
+            "                              '$.legal.standard', '$.legal.expanded', '$.types') END,"
+            "       name"
             " FROM cards WHERE category IS NOT NULL AND category <> ''"))) {
         m_lastError = query.lastError().text();
         return types;
@@ -289,6 +290,9 @@ domain::DeckCardTypes DeckRepository::loadCardTypes() const
         fields.energyType = extra.at(2).toString();
         fields.legalStandard = legal(extra.at(3));
         fields.legalExpanded = legal(extra.at(4));
+        for (const QJsonValue &element : extra.at(5).toArray())
+            fields.types.append(element.toString());
+        fields.name = query.value(4).toString();
         const domain::DeckCardType type = domain::classifyDeckCard(fields);
 
         auto it = types.find(query.value(0).toString());

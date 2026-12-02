@@ -3,6 +3,8 @@
 #include "storage/catalog_repository.h"
 #include "storage/database.h"
 #include "storage/deck_repository.h"
+#include "ui/card_list_model.h"
+#include "ui/deck_card_proxy.h"
 #include "ui/deck_contents.h"
 
 #include <QDebug>
@@ -96,6 +98,79 @@ private slots:
                  domain::Legality::Unknown);
 
         QCOMPARE(classify({}).kind, DeckCardKind::Unknown);
+    }
+
+    void classifiesElementTypes()
+    {
+        using domain::ElementType;
+        using domain::elementBit;
+        auto withTypes = [](const QString &category, const QStringList &types, const QString &energyType = {},
+                            const QString &name = {}) {
+            domain::DeckCardFields fields;
+            fields.category = category;
+            fields.energyType = energyType;
+            fields.types = types;
+            fields.name = name;
+            return domain::classifyDeckCard(fields);
+        };
+        QCOMPARE(withTypes(QStringLiteral("Pokemon"), {QStringLiteral("Fire")}).elements, elementBit(ElementType::Fire));
+        QCOMPARE(withTypes(QStringLiteral("Pokémon"), {QStringLiteral("Água")}).elements, elementBit(ElementType::Water));
+        QCOMPARE(withTypes(QStringLiteral("Pokemon"), {QStringLiteral("Grass"), QStringLiteral("Darkness")}).elements,
+                 quint16(elementBit(ElementType::Grass) | elementBit(ElementType::Darkness)));
+        // Energia básica sem "types": pelo nome
+        QCOMPARE(withTypes(QStringLiteral("Energia"), {}, QStringLiteral("Normal"), QStringLiteral("Energia de Fogo"))
+                     .elements,
+                 elementBit(ElementType::Fire));
+        QCOMPARE(withTypes(QStringLiteral("Energia"), {}, QStringLiteral("Normal"), QStringLiteral("Energia Psíquica"))
+                     .elements,
+                 elementBit(ElementType::Psychic));
+        QCOMPARE(withTypes(QStringLiteral("Energy"), {}, QStringLiteral("Normal"), QStringLiteral("Basic Water Energy"))
+                     .elements,
+                 elementBit(ElementType::Water));
+        // Energia especial não usa o nome; Treinador nunca tem tipo
+        QCOMPARE(withTypes(QStringLiteral("Energy"), {}, QStringLiteral("Special"), QStringLiteral("Fire Energy Plus"))
+                     .elements,
+                 quint16(0));
+        QCOMPARE(withTypes(QStringLiteral("Trainer"), {QStringLiteral("Fire")}).elements, quint16(0));
+
+        // Outro idioma completa o tipo que faltava
+        domain::DeckCardType pt = withTypes(QStringLiteral("Pokémon"), {});
+        domain::mergeDeckCardType(pt, withTypes(QStringLiteral("Pokemon"), {QStringLiteral("Metal")}));
+        QCOMPARE(pt.elements, elementBit(ElementType::Metal));
+    }
+
+    void collectionOrderFlipsSetsKeepsNumbers()
+    {
+        // Catálogo da mais antiga para a mais nova: s1 (1, 2), s2 (1, 2)
+        QList<domain::CatalogEntry> entries;
+        for (const char *id : {"s1-1", "s1-2", "s2-1", "s2-2"}) {
+            domain::CatalogEntry entry;
+            entry.card.language = QStringLiteral("pt");
+            entry.card.id = QString::fromLatin1(id);
+            entry.card.setId = entry.card.id.section(u'-', 0, 0);
+            entry.card.localId = entry.card.id.section(u'-', 1);
+            entry.card.name = entry.card.id;
+            entry.card.variants = domain::VariantNormal;
+            entries << entry;
+        }
+        ui::CardListModel model;
+        model.setEntries(entries);
+        ui::DeckContents contents;
+        ui::DeckCardProxy proxy(ui::DeckCardProxy::Mode::Collection, &contents);
+        proxy.setSourceModel(&model);
+        proxy.setShowAllCards(true);
+
+        auto ids = [&] {
+            QStringList out;
+            for (int row = 0; row < proxy.rowCount(); ++row)
+                out << proxy.index(row, 0).data(ui::CardListModel::CardIdRole).toString();
+            return out;
+        };
+        QCOMPARE(ids(), QStringList({"s1-1", "s1-2", "s2-1", "s2-2"}));
+        proxy.setCollectionOrder(ui::DeckCardProxy::CollectionOrder::NewestFirst);
+        QCOMPARE(ids(), QStringList({"s2-1", "s2-2", "s1-1", "s1-2"}));
+        proxy.setCollectionOrder(ui::DeckCardProxy::CollectionOrder::OldestFirst);
+        QCOMPARE(ids(), QStringList({"s1-1", "s1-2", "s2-1", "s2-2"}));
     }
 
     void mergeCompletesFromOtherLanguage()
@@ -391,6 +466,15 @@ private slots:
         QVERIFY(insert(QStringLiteral("en"), QStringLiteral("sv1-5"), QStringLiteral("Pokemon"), {}, {}));
         QVERIFY(insert(QStringLiteral("pt"), QStringLiteral("sv1-6"), QStringLiteral("Pokémon"), {},
                        QStringLiteral("{\"stage\":\"Básico\",\"legal\":{\"standard\":false,\"expanded\":true}}")));
+        QVERIFY(insert(QStringLiteral("pt"), QStringLiteral("sv1-7"), QStringLiteral("Pokémon"), {},
+                       QStringLiteral("{\"types\":[\"Fogo\"]}")));
+        {
+            // Energia básica: tipo pelo nome da carta
+            QSqlQuery query(m_db.connection());
+            QVERIFY(query.exec(QStringLiteral(
+                "INSERT INTO cards (language, id, set_id, local_id, name, category, source_json)"
+                " VALUES ('pt', 'sv1-8', 'sv1', '8', 'Energia de Água', 'Energia', '{\"energyType\":\"Normal\"}')")));
+        }
 
         storage::DeckRepository repo(m_db.connection());
         const domain::DeckCardTypes types = repo.loadCardTypes();
@@ -404,6 +488,8 @@ private slots:
         QVERIFY(types.value(QStringLiteral("sv1-3")).aceSpec);
         QVERIFY(types.value(QStringLiteral("sv1-4")).basicEnergy);
         QCOMPARE(types.value(QStringLiteral("sv1-5")).kind, domain::DeckCardKind::Pokemon);
+        QCOMPARE(types.value(QStringLiteral("sv1-7")).elements, domain::elementBit(domain::ElementType::Fire));
+        QCOMPARE(types.value(QStringLiteral("sv1-8")).elements, domain::elementBit(domain::ElementType::Water));
     }
 
 private:

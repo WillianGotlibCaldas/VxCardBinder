@@ -18,6 +18,7 @@ class QProgressBar;
 class QPushButton;
 class QSlider;
 class QTimer;
+class QToolButton;
 
 namespace vx::storage {
 class DeckRepository;
@@ -81,6 +82,9 @@ private:
     QWidget *createHeader();
     QWidget *createStatsPanel();
     QWidget *createCollectionBar();
+    QWidget *createIconFilterBar(QWidget *parent);
+    void updateIconFilters(); // botões marcados -> filtros da coleção
+    void setCollectionNewestFirst(bool newest); // ordem da coleção + texto do botão
     void addFromCollection(const QModelIndex &index);
     void step(const QModelIndex &index, int delta);
     void addCard(const QModelIndex &catalogIndex);
@@ -120,7 +124,11 @@ private:
     QLabel *m_notice = nullptr;
     QLabel *m_collectionCount = nullptr;
     QLineEdit *m_search = nullptr;
-    QComboBox *m_kindFilter = nullptr;
+    // Filtros por ícone da coleção: tipos elementais e grupos (marcáveis)
+    QList<QToolButton *> m_elementButtons;
+    QList<QToolButton *> m_kindButtons;
+    QToolButton *m_clearFilters = nullptr;
+    QToolButton *m_orderButton = nullptr; // mais antigas / mais novas primeiro
     QCheckBox *m_showAll = nullptr;
     QCheckBox *m_onlyFormat = nullptr;
     QTimer *m_noticeTimer = nullptr;
