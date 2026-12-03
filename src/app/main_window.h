@@ -1,7 +1,10 @@
 #pragma once
 
+#include "foundation/libraries.h"
+
 #include <QMainWindow>
 
+class QAction;
 class QButtonGroup;
 class QIcon;
 class QLabel;
@@ -43,12 +46,15 @@ class ImageCache;
 //   Minha coleção : só as cartas que o usuário tem, sem alterar quantidades
 //   Biblioteca    : todo o catálogo, com os contadores [-] [+]
 //                   ("Editar Coleção"; o botão "Minha coleção" volta)
+// Cada janela mostra uma biblioteca (um cardgame); o menu Arquivo pede a troca.
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
 
 public:
-    MainWindow(vx::storage::CatalogRepository *repository,
+    // sync pode ser nullptr: jogo ainda sem fontes de dados ("Fontes de dados" some)
+    MainWindow(const vx::foundation::LibraryInfo &library,
+               vx::storage::CatalogRepository *repository,
                vx::storage::CollectionRepository *collection,
                vx::storage::DeckRepository *decks,
                vx::services::CatalogSyncService *sync,
@@ -58,6 +64,11 @@ public:
 
     vx::ui::CardListModel *model() const { return m_model; }
     SourcesPage *sourcesPage() const { return m_sourcesPage; }
+    const vx::foundation::LibraryInfo &library() const { return m_library; }
+
+    // Antes de trocar de biblioteca: deck não salvo pergunta se quer salvar.
+    // false = o usuário cancelou.
+    bool confirmLeave() { return leaveDeckEditor(); }
 
     // "2024-10-30" -> "10/2024"; sem data válida, "—".
     static QString formatReleaseMonth(const QString &isoDate);
@@ -83,8 +94,11 @@ signals:
     // Ids das cartas da coleção aberta, para buscar o detalhe (e com ele as
     // variantes B/F/RF) delas primeiro (regra R3).
     void priorityCardsChanged(const QStringList &cardIds);
+    // Menu Arquivo > Biblioteca: o usuário escolheu outra biblioteca
+    void libraryRequested(const QString &libraryId);
 
 private:
+    void createMenuBar();
     void schedulePriorityCards();
     void emitPriorityCards();
     void rebuildSetTree();
@@ -111,6 +125,9 @@ private:
     void setCardViewMode(CardViewMode mode);
     void saveQuantity(const QString &cardId, int variant, int quantity);
 
+    vx::foundation::LibraryInfo m_library;
+    bool m_hasSources = false; // o jogo já tem fontes de dados (sync)
+    QAction *m_sourcesAction = nullptr;
     vx::storage::CatalogRepository *m_repository;
     vx::storage::CollectionRepository *m_collection;
     vx::ui::ImageCache *m_images;

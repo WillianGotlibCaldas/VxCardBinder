@@ -14,6 +14,7 @@
 #include "ui/image_cache.h"
 
 #include <QAbstractButton>
+#include <QActionGroup>
 #include <QButtonGroup>
 #include <QCloseEvent>
 #include <QDate>
@@ -23,6 +24,8 @@
 #include <QIcon>
 #include <QLabel>
 #include <QListView>
+#include <QMenu>
+#include <QMenuBar>
 #include <QPainter>
 #include <QPushButton>
 #include <QSet>
@@ -45,7 +48,8 @@ constexpr int kSetIconSize = 20;
 
 } // namespace
 
-MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
+MainWindow::MainWindow(const vx::foundation::LibraryInfo &library,
+                       vx::storage::CatalogRepository *repository,
                        vx::storage::CollectionRepository *collection,
                        vx::storage::DeckRepository *decks,
                        vx::services::CatalogSyncService *sync,
@@ -53,6 +57,8 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
                        vx::storage::ImageRepository *imageRecords,
                        QWidget *parent)
     : QMainWindow(parent)
+    , m_library(library)
+    , m_hasSources(sync != nullptr)
     , m_repository(repository)
     , m_collection(collection)
     , m_images(images)
@@ -68,8 +74,9 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     , m_countLabel(new QLabel(this))
     , m_priorityTimer(new QTimer(this))
 {
-    setWindowTitle(QStringLiteral("VxCardBinder"));
+    setWindowTitle(QStringLiteral("VxCardBinder — %1").arg(m_library.name));
     resize(1280, 800);
+    createMenuBar();
 
     // Filtro por coleção (menu lateral) e por posse (barra acima da grade)
     m_proxy->setSourceModel(m_model);
@@ -82,7 +89,8 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     m_navigationBar = addToolBar(tr("Navegação"));
     m_navigationBar->setMovable(false);
     m_navigationBar->addAction(tr("Menu principal"), this, &MainWindow::showMainMenu);
-    m_navigationBar->addAction(tr("Fontes de dados"), this, &MainWindow::showSources);
+    m_sourcesAction = m_navigationBar->addAction(tr("Fontes de dados"), this, &MainWindow::showSources);
+    m_sourcesAction->setVisible(m_hasSources);
 
     // Menu lateral: lista única de coleções, com mês/ano de lançamento
     m_setTree->setColumnCount(2);
@@ -152,10 +160,12 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     statusBar()->addPermanentWidget(m_countLabel);
 
     connect(images, &vx::ui::ImageCache::imageReady, m_model, &vx::ui::CardListModel::notifyImageReady);
-    connect(sync, &vx::services::CatalogSyncService::catalogChanged, this, &MainWindow::reloadCatalog);
-    connect(sync, &vx::services::CatalogSyncService::raritiesUpdated, m_model, &vx::ui::CardListModel::applyRarity);
-    connect(sync, &vx::services::CatalogSyncService::raritiesChecked, m_model, &vx::ui::CardListModel::markRaritiesChecked);
-    connect(sync, &vx::services::CatalogSyncService::statusChanged, this, &MainWindow::showStatus);
+    if (sync) {
+        connect(sync, &vx::services::CatalogSyncService::catalogChanged, this, &MainWindow::reloadCatalog);
+        connect(sync, &vx::services::CatalogSyncService::raritiesUpdated, m_model, &vx::ui::CardListModel::applyRarity);
+        connect(sync, &vx::services::CatalogSyncService::raritiesChecked, m_model, &vx::ui::CardListModel::markRaritiesChecked);
+        connect(sync, &vx::services::CatalogSyncService::statusChanged, this, &MainWindow::showStatus);
+    }
 
     // Linhas entram e saem quando as variantes chegam: atualiza o contador
     connect(m_proxy, &QAbstractItemModel::rowsInserted, this, &MainWindow::updateCount);
@@ -285,8 +295,39 @@ void MainWindow::closeEvent(QCloseEvent *event)
     QMainWindow::closeEvent(event);
 }
 
+void MainWindow::createMenuBar()
+{
+    // Arquivo > Biblioteca: uma opção por cardgame, marcada a aberta
+    QMenu *fileMenu = menuBar()->addMenu(tr("&Arquivo"));
+    QMenu *libraryMenu = fileMenu->addMenu(tr("&Biblioteca"));
+    auto *group = new QActionGroup(this);
+    group->setExclusive(true);
+    for (const vx::foundation::LibraryInfo &info : vx::foundation::libraries()) {
+        QAction *action = libraryMenu->addAction(info.name);
+        action->setCheckable(true);
+        action->setChecked(info.id == m_library.id);
+        action->setData(info.id);
+        group->addAction(action);
+    }
+    connect(group, &QActionGroup::triggered, this, [this, group](QAction *action) {
+        const QString id = action->data().toString();
+        // A marca volta para a biblioteca desta janela; se a troca acontecer,
+        // a nova janela já abre com a escolhida marcada
+        for (QAction *each : group->actions())
+            each->setChecked(each->data().toString() == m_library.id);
+        if (id != m_library.id)
+            emit libraryRequested(id);
+    });
+    fileMenu->addSeparator();
+    fileMenu->addAction(tr("&Sair"), this, &QWidget::close);
+}
+
 void MainWindow::showSources()
 {
+    if (!m_hasSources) {
+        showStatus(tr("A biblioteca %1 ainda não tem fontes de dados.").arg(m_library.name));
+        return;
+    }
     if (!leaveDeckEditor())
         return;
     m_sourcesPage->refresh(); // números do momento

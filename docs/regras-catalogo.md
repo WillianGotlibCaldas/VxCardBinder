@@ -61,7 +61,7 @@ Onde fica no código:
 - O banco guarda cada idioma como veio da fonte (nada é sobrescrito).
 - A escolha por prioridade é feita na leitura do catálogo
   (`CatalogRepository::loadCatalog`), com a lista de prioridade definida em
-  `src/app/main.cpp`.
+  `src/app/pokemon_services.cpp` (módulo do jogo).
 - A reserva de imagem com erro fica em `ui/ImageCache`.
 - Reservas finais de imagem: `services/PokemonTcgImageService` e
   `services/PocketImagePackService`.
@@ -122,7 +122,7 @@ Valores atuais: cartas visíveis até 4 requisições simultâneas; segundo plan
 Definida em 2026-11-27.
 
 1. **Fora do banco**: as imagens são arquivos numa biblioteca própria em
-   `%LOCALAPPDATA%\VxCardBinder\library\images\`, organizada por
+   `%LOCALAPPDATA%\VxCardBinder\<jogo>\library\images\` (uma por jogo), organizada por
    `fonte\idioma\coleção\número\qualidade.webp`. Logos e símbolos de coleção
    ficam na mesma biblioteca, em `sets\`.
 2. **Banco sabe o que existe**: a tabela `images` registra cada imagem

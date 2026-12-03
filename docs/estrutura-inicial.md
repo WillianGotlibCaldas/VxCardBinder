@@ -129,12 +129,37 @@ Diferenças em relação ao VxReader, de propósito:
 
 | Item | Local proposto |
 |---|---|
-| Banco SQLite | `%APPDATA%\VxCardBinder\collection.db` |
-| Cache de imagens das cartas | `%LOCALAPPDATA%\VxCardBinder\images\` |
+| Banco SQLite | `%APPDATA%\VxCardBinder\<jogo>\collection.db` |
+| Biblioteca de imagens das cartas | `%LOCALAPPDATA%\VxCardBinder\<jogo>\library\images\` |
+| Downloads das fontes | `%LOCALAPPDATA%\VxCardBinder\<jogo>\downloads\` |
 | Configurações | `QSettings` em formato INI, em `%APPDATA%\VxCardBinder\` |
 | Log | `%LOCALAPPDATA%\VxCardBinder\logs\` |
 
 Separar `APPDATA` (dados do usuário, importantes) de `LOCALAPPDATA` (cache, pode ser apagado) facilita backup.
+
+### Bibliotecas por jogo
+
+Um único programa, uma biblioteca por cardgame (`<jogo>` = `pokemon`, `magic`).
+Cada biblioteca tem base, imagens, coleção, decks e fontes próprios; nada é
+compartilhado entre jogos. A troca é feita em **Arquivo › Biblioteca**, sem
+reiniciar; a última escolha fica em `QSettings` (`library/current`).
+
+| Onde | O quê |
+|---|---|
+| `foundation/libraries` | Lista de bibliotecas (id e nome) |
+| `foundation/app_paths` | Pastas por jogo e migração do layout antigo |
+| `app/LibrarySession` | Uma biblioteca aberta: base, repositórios, imagens, módulo do jogo e janela |
+| `app/LibrarySwitcher` | Troca de biblioteca; a anterior só fecha depois que a nova abre |
+| `app/GameServices` | Módulo do jogo: fontes, regras de idioma, sequência de atualização |
+| `app/pokemon_services.cpp` | Módulo Pokémon (TCGdex, base do Pocket, pokemontcg.io) |
+
+Jogo sem módulo próprio abre com catálogo vazio e sem "Fontes de dados".
+Para um jogo novo: incluir em `libraries()`, escrever o módulo e ligá-lo em
+`createGameServices`.
+
+Instalações anteriores (tudo na raiz, só Pokémon) são migradas na primeira
+execução: `collection.db`, `library\` e `downloads\` vão para a pasta `pokemon\`,
+sem sobrescrever o que já existir lá.
 
 ---
 

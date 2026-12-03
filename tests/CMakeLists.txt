@@ -10,6 +10,10 @@ endfunction()
 vx_add_test(tst_crash_log foundation/tst_crash_log.cpp)
 target_link_libraries(tst_crash_log PRIVATE vx_foundation)
 
+# Bibliotecas por jogo: pastas e migração do layout antigo
+vx_add_test(tst_app_paths foundation/tst_app_paths.cpp)
+target_link_libraries(tst_app_paths PRIVATE vx_foundation)
+
 vx_add_test(tst_catalog_repository storage/tst_catalog_repository.cpp)
 target_link_libraries(tst_catalog_repository PRIVATE vx_storage)
 
@@ -24,6 +28,20 @@ vx_add_test(tst_deck_pages app/tst_deck_pages.cpp
 target_include_directories(tst_deck_pages PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
 target_link_libraries(tst_deck_pages PRIVATE vx_storage vx_services vx_ui Qt6::Widgets Qt6::Network)
 set_tests_properties(tst_deck_pages PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Bibliotecas por jogo: troca pelo menu Arquivo, com a janela inteira do app
+vx_add_test(tst_library_switch app/tst_library_switch.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/library_session.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/pokemon_services.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/main_window.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/main_menu.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/sources_page.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/deck_list_page.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/deck_editor_page.cpp)
+target_include_directories(tst_library_switch PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_library_switch PRIVATE
+    vx_foundation vx_storage vx_catalog_sources vx_services vx_ui Qt6::Widgets Qt6::Network)
+set_tests_properties(tst_library_switch PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 vx_add_test(tst_tcgdex_parser catalog_sources/tst_tcgdex_parser.cpp)
 target_link_libraries(tst_tcgdex_parser PRIVATE vx_catalog_sources)
