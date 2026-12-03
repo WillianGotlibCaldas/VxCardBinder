@@ -6,9 +6,9 @@
 
 class MainWindow;
 class QNetworkAccessManager;
+class SourcesDescription;
 
 namespace vx::services {
-class CatalogSyncService;
 class ImageLibrary;
 }
 namespace vx::storage {
@@ -34,9 +34,9 @@ class GameServices
 public:
     virtual ~GameServices() = default;
 
-    // Sincronização do catálogo que a janela acompanha; nullptr enquanto o
-    // jogo ainda não tem fontes de dados.
-    virtual vx::services::CatalogSyncService *catalogSync() { return nullptr; }
+    // Fontes de dados do jogo para a página "Fontes de dados"; nullptr
+    // enquanto o jogo ainda não tem fontes.
+    virtual const SourcesDescription *sources() const { return nullptr; }
 
     // Liga os serviços à janela recém-criada e começa a atualização.
     virtual void attach(MainWindow *window) = 0;
@@ -47,3 +47,4 @@ std::unique_ptr<GameServices> createGameServices(const LibraryResources &resourc
 
 // Módulos de cada jogo (um arquivo .cpp por jogo)
 std::unique_ptr<GameServices> createPokemonServices(const LibraryResources &resources);
+std::unique_ptr<GameServices> createMagicServices(const LibraryResources &resources);

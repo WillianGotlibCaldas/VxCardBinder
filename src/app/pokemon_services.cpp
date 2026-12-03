@@ -13,8 +13,13 @@
 #include "services/pocket_image_pack_service.h"
 #include "services/pokemon_tcg_image_service.h"
 #include "storage/catalog_repository.h"
+#include "storage/image_repository.h"
 #include "ui/card_list_model.h"
 
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QStringList>
 #include <QTimer>
 
@@ -28,16 +33,127 @@ namespace {
 //   en          : TCGdex, cartas, coleções e imagens que faltam
 const QString kPocketDbLanguage = QStringLiteral("pt-pocketdb");
 
+// Detalhe mais velho que isto é buscado de novo (CardDetailCollector::kStaleDays)
+constexpr int kDetailStaleDays = 30;
+
 QStringList tcgdexLanguages()
 {
     return {QStringLiteral("pt-br"), QStringLiteral("pt"), QStringLiteral("en")};
 }
+
+QString tr(const char *text)
+{
+    return QCoreApplication::translate("PokemonSources", text);
+}
+
+// Fontes do Pokémon na página "Fontes de dados"
+class PokemonSources final : public SourcesDescription
+{
+public:
+    PokemonSources(vx::storage::CatalogRepository *catalog, vx::storage::ImageRepository *images)
+        : m_catalog(catalog)
+        , m_images(images)
+    {
+    }
+
+    QString notice() const override
+    {
+        return tr("Pokémon e os nomes e imagens das cartas pertencem à Nintendo, Creatures Inc. e GAME FREAK. "
+                  "O VxCardBinder não é afiliado a eles nem às fontes acima.");
+    }
+
+    QList<SourceRow> rows() const override
+    {
+        using Page = SourcesPage;
+        const vx::storage::CatalogRepository::SourceStatistics stats = m_catalog->sourceStatistics();
+        const QHash<QString, int> images = m_images->countCardImagesBySource();
+
+        // Cartas, coleções e imagens já baixadas de um idioma do catálogo
+        auto catalogCount = [&](const QString &language, const QString &imageKey) {
+            QString text = tr("%1 cartas, %2 coleções")
+                               .arg(Page::formatNumber(stats.cardsByLanguage.value(language)),
+                                    Page::formatNumber(stats.setsByLanguage.value(language)));
+            if (!imageKey.isEmpty())
+                text += tr("\n%1 imagens baixadas").arg(Page::formatNumber(images.value(imageKey)));
+            return text;
+        };
+
+        // Pacote de imagens do TCG Pocket: versão e quantidade instaladas
+        const QJsonObject pack = QJsonDocument::fromJson(m_catalog->sourceDocument(
+            QStringLiteral("pocketdb-images"), QStringLiteral("en"), QStringLiteral("installed"), {})).object();
+        const QDateTime packDate = m_catalog->sourceDocumentFetchedAt(
+            QStringLiteral("pocketdb-images"), QStringLiteral("en"), QStringLiteral("installed"), {});
+        const QString packCount = pack.isEmpty()
+            ? tr("Ainda não instalado")
+            : tr("Versão %1, %2 imagens instaladas")
+                  .arg(pack.value(u"tag").toString(), Page::formatNumber(pack.value(u"images").toInt()));
+
+        const QString tcgdexUrl = QStringLiteral("https://tcgdex.dev");
+        const QString pocketDbUrl = QStringLiteral("https://github.com/flibustier/pokemon-tcg-pocket-database");
+        return {
+            {QStringLiteral("1"), tr("TCGdex (pt-br)"), tcgdexUrl,
+             tr("Cartas e coleções do TCG Pocket em português, com imagens."), QStringLiteral("MIT"),
+             catalogCount(QStringLiteral("pt-br"), QStringLiteral("tcgdex/pt-br")),
+             Page::formatFetchDate(stats.lastFetchByLanguage.value(QStringLiteral("pt-br")))},
+            {QStringLiteral("2"), tr("Base comunitária do TCG Pocket"), pocketDbUrl,
+             tr("Cartas, coleções e raridades do TCG Pocket em português, mais completa que o TCGdex."),
+             QStringLiteral("MIT"), catalogCount(kPocketDbLanguage, {}),
+             Page::formatFetchDate(stats.lastFetchByLanguage.value(kPocketDbLanguage))},
+            {QStringLiteral("3"), tr("TCGdex (pt)"), tcgdexUrl,
+             tr("Cartas e coleções do TCG físico em português, com imagens, detalhes e acabamentos."),
+             QStringLiteral("MIT"), catalogCount(QStringLiteral("pt"), QStringLiteral("tcgdex/pt")),
+             Page::formatFetchDate(stats.lastFetchByLanguage.value(QStringLiteral("pt")))},
+            {QStringLiteral("4"), tr("TCGdex (en)"), tcgdexUrl,
+             tr("Inglês, para o que falta em português. Também os preços do TCGplayer, usados para saber os "
+                "acabamentos (B/F/RF) quando o TCGdex não os informa."),
+             QStringLiteral("MIT"), catalogCount(QStringLiteral("en"), QStringLiteral("tcgdex/en")),
+             Page::formatFetchDate(stats.lastFetchByLanguage.value(QStringLiteral("en")))},
+            {QStringLiteral("5"), tr("pokemontcg.io"), QStringLiteral("https://github.com/PokemonTCG/pokemon-tcg-data"),
+             tr("Imagens (em inglês) de cartas físicas que o TCGdex não tem."), tr("Sem licença declarada"),
+             tr("%1 cartas ligadas\n%2 imagens baixadas")
+                 .arg(Page::formatNumber(stats.extraImagesBySource.value(QStringLiteral("pokemontcg"))),
+                      Page::formatNumber(images.value(QStringLiteral("pokemontcg/en"))
+                                         + images.value(QStringLiteral("scrydex/en")))),
+             Page::formatFetchDate(stats.lastDocumentBySource.value(QStringLiteral("pokemontcg")))},
+            {QStringLiteral("6"), tr("Pacote de imagens do TCG Pocket"), pocketDbUrl + QStringLiteral("/releases"),
+             tr("Imagens (em inglês) das cartas do TCG Pocket que nenhuma outra fonte tem. Baixado uma vez "
+                "por versão da base comunitária."),
+             QStringLiteral("MIT"), packCount,
+             packDate.isValid() ? packDate.toLocalTime().toString(QStringLiteral("dd/MM/yyyy HH:mm"))
+                                : QStringLiteral("—")},
+        };
+    }
+
+    QStringList pending() const override
+    {
+        int setsToSync = 0;
+        for (const QString &language : tcgdexLanguages())
+            setsToSync += int(m_catalog->setsNeedingCardSync(language).size());
+        const int detailsMissing = m_catalog->countCardsNeedingDetail(tcgdexLanguages(), kDetailStaleDays);
+        const int withoutImage = m_catalog->countCardsWithoutAnyImage();
+
+        QStringList lines;
+        if (setsToSync > 0)
+            lines << tr("• %1 coleções com cartas novas ou incompletas").arg(SourcesPage::formatNumber(setsToSync));
+        if (detailsMissing > 0)
+            lines << tr("• %1 cartas sem o detalhe completo (raridade, acabamentos, preços)")
+                         .arg(SourcesPage::formatNumber(detailsMissing));
+        if (withoutImage > 0)
+            lines << tr("• %1 cartas sem imagem em nenhuma fonte").arg(SourcesPage::formatNumber(withoutImage));
+        return lines;
+    }
+
+private:
+    vx::storage::CatalogRepository *m_catalog;
+    vx::storage::ImageRepository *m_images;
+};
 
 class PokemonServices final : public GameServices
 {
 public:
     explicit PokemonServices(const LibraryResources &resources)
         : m_resources(resources)
+        , m_sources(resources.catalog, resources.imageRecords)
         , m_tcgdex(resources.network)
         , m_sync(&m_tcgdex, resources.catalog, tcgdexLanguages())
         , m_pocketDb(resources.network, QStringLiteral("pt"), kPocketDbLanguage)
@@ -57,11 +173,17 @@ public:
         resources.catalog->setNormalOnlyLanguages({kPocketDbLanguage});
     }
 
-    vx::services::CatalogSyncService *catalogSync() override { return &m_sync; }
+    const SourcesDescription *sources() const override { return &m_sources; }
 
     void attach(MainWindow *window) override
     {
         using namespace vx::services;
+        QObject::connect(&m_sync, &CatalogSyncService::catalogChanged, window, &MainWindow::reloadCatalog);
+        QObject::connect(&m_sync, &CatalogSyncService::raritiesUpdated, window->model(),
+                         &vx::ui::CardListModel::applyRarity);
+        QObject::connect(&m_sync, &CatalogSyncService::raritiesChecked, window->model(),
+                         &vx::ui::CardListModel::markRaritiesChecked);
+        QObject::connect(&m_sync, &CatalogSyncService::statusChanged, window, &MainWindow::showStatus);
         QObject::connect(&m_pocketImport, &PocketDatabaseImportService::catalogChanged,
                          window, &MainWindow::reloadCatalog);
         QObject::connect(&m_pocketImport, &PocketDatabaseImportService::statusChanged,
@@ -108,6 +230,7 @@ public:
 
 private:
     LibraryResources m_resources;
+    PokemonSources m_sources;
     vx::catalog_sources::TcgdexClient m_tcgdex;
     vx::services::CatalogSyncService m_sync;
     vx::catalog_sources::PocketDatabaseClient m_pocketDb;

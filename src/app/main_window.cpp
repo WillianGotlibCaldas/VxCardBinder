@@ -4,7 +4,6 @@
 #include "deck_list_page.h"
 #include "main_menu.h"
 #include "sources_page.h"
-#include "services/catalog_sync_service.h"
 #include "storage/catalog_repository.h"
 #include "storage/collection_repository.h"
 #include "ui/card_delegate.h"
@@ -52,20 +51,19 @@ MainWindow::MainWindow(const vx::foundation::LibraryInfo &library,
                        vx::storage::CatalogRepository *repository,
                        vx::storage::CollectionRepository *collection,
                        vx::storage::DeckRepository *decks,
-                       vx::services::CatalogSyncService *sync,
+                       const SourcesDescription *sources,
                        vx::ui::ImageCache *images,
-                       vx::storage::ImageRepository *imageRecords,
                        QWidget *parent)
     : QMainWindow(parent)
     , m_library(library)
-    , m_hasSources(sync != nullptr)
+    , m_hasSources(sources != nullptr)
     , m_repository(repository)
     , m_collection(collection)
     , m_images(images)
     , m_pages(new QStackedWidget(this))
     , m_mainMenu(new MainMenu(this))
     , m_collectionPage(new QSplitter(Qt::Horizontal, this))
-    , m_sourcesPage(new SourcesPage(repository, imageRecords, this))
+    , m_sourcesPage(new SourcesPage(sources, this))
     , m_navigationBar(nullptr)
     , m_model(new vx::ui::CardListModel(this))
     , m_proxy(new vx::ui::CardFilterProxy(this))
@@ -160,12 +158,6 @@ MainWindow::MainWindow(const vx::foundation::LibraryInfo &library,
     statusBar()->addPermanentWidget(m_countLabel);
 
     connect(images, &vx::ui::ImageCache::imageReady, m_model, &vx::ui::CardListModel::notifyImageReady);
-    if (sync) {
-        connect(sync, &vx::services::CatalogSyncService::catalogChanged, this, &MainWindow::reloadCatalog);
-        connect(sync, &vx::services::CatalogSyncService::raritiesUpdated, m_model, &vx::ui::CardListModel::applyRarity);
-        connect(sync, &vx::services::CatalogSyncService::raritiesChecked, m_model, &vx::ui::CardListModel::markRaritiesChecked);
-        connect(sync, &vx::services::CatalogSyncService::statusChanged, this, &MainWindow::showStatus);
-    }
 
     // Linhas entram e saem quando as variantes chegam: atualiza o contador
     connect(m_proxy, &QAbstractItemModel::rowsInserted, this, &MainWindow::updateCount);

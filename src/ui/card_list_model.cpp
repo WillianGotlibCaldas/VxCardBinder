@@ -34,6 +34,9 @@ QVariant CardListModel::data(const QModelIndex &index, int role) const
         case domain::VariantReverse:
             tip += tr("\nReverse foil");
             break;
+        case domain::VariantEtched:
+            tip += tr("\nFoil gravado (etched)");
+            break;
         case domain::VariantUnknown:
             break;
         }

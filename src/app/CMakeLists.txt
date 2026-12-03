@@ -4,6 +4,7 @@ qt_add_executable(VxCardBinder WIN32
     main.cpp
     game_services.h
     pokemon_services.cpp
+    magic_services.cpp
     library_session.h
     library_session.cpp
     main_window.h

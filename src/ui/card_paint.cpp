@@ -80,6 +80,9 @@ void paintVariantTag(QPainter *painter, const QFont &font, const QModelIndex &in
     case domain::VariantReverse:
         fill = QColor(0x6A, 0x4C, 0xB8); // violeta
         break;
+    case domain::VariantEtched:
+        fill = QColor(0x2E, 0x7D, 0x6B); // verde-azulado
+        break;
     default:
         fill = QColor(0x4A, 0x55, 0x60); // cinza
         break;

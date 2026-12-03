@@ -88,6 +88,9 @@ public:
     SourceStatistics sourceStatistics() const;
     // Cartas sem imagem em nenhum idioma nem em outra fonte
     int countCardsWithoutAnyImage() const;
+
+    // Quantas cartas o idioma tem em cada coleção (id da coleção -> cartas)
+    QHash<QString, int> cardCountsBySet(const QString &language) const;
     // Cartas da coleção sem imagem em nenhum idioma nem em outra fonte. Só id,
     // localId e nome vêm preenchidos, do `nameLanguage` quando houver.
     QList<domain::Card> cardsWithoutImage(const QString &setId, const QString &nameLanguage) const;

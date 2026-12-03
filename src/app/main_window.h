@@ -19,11 +19,9 @@ class QTreeWidgetItem;
 class DeckEditorPage;
 class DeckListPage;
 class MainMenu;
+class SourcesDescription;
 class SourcesPage;
 
-namespace vx::services {
-class CatalogSyncService;
-}
 namespace vx::storage {
 class CatalogRepository;
 class CollectionRepository;
@@ -52,14 +50,13 @@ class MainWindow : public QMainWindow
     Q_OBJECT
 
 public:
-    // sync pode ser nullptr: jogo ainda sem fontes de dados ("Fontes de dados" some)
+    // sources pode ser nullptr: jogo ainda sem fontes de dados ("Fontes de dados" some)
     MainWindow(const vx::foundation::LibraryInfo &library,
                vx::storage::CatalogRepository *repository,
                vx::storage::CollectionRepository *collection,
                vx::storage::DeckRepository *decks,
-               vx::services::CatalogSyncService *sync,
+               const SourcesDescription *sources,
                vx::ui::ImageCache *images,
-               vx::storage::ImageRepository *imageRecords,
                QWidget *parent = nullptr);
 
     vx::ui::CardListModel *model() const { return m_model; }
@@ -126,7 +123,7 @@ private:
     void saveQuantity(const QString &cardId, int variant, int quantity);
 
     vx::foundation::LibraryInfo m_library;
-    bool m_hasSources = false; // o jogo já tem fontes de dados (sync)
+    bool m_hasSources = false; // o jogo já tem fontes de dados
     QAction *m_sourcesAction = nullptr;
     vx::storage::CatalogRepository *m_repository;
     vx::storage::CollectionRepository *m_collection;

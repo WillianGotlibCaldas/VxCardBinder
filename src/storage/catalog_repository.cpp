@@ -273,6 +273,22 @@ int CatalogRepository::countCardsMissingRarity(const QString &language) const
     return query.value(0).toInt();
 }
 
+QHash<QString, int> CatalogRepository::cardCountsBySet(const QString &language) const
+{
+    QHash<QString, int> counts;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    query.prepare(QStringLiteral("SELECT set_id, COUNT(*) FROM cards WHERE language = :language GROUP BY set_id"));
+    query.bindValue(QStringLiteral(":language"), language);
+    if (!query.exec()) {
+        fail(query.lastError().text());
+        return counts;
+    }
+    while (query.next())
+        counts.insert(query.value(0).toString(), query.value(1).toInt());
+    return counts;
+}
+
 bool CatalogRepository::saveCardDetails(const QList<domain::Card> &cards)
 {
     return inTransaction([&] {

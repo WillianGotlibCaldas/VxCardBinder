@@ -34,6 +34,8 @@ std::unique_ptr<GameServices> createGameServices(const LibraryResources &resourc
 {
     if (resources.info.id == QStringLiteral("pokemon"))
         return createPokemonServices(resources);
+    if (resources.info.id == QStringLiteral("magic"))
+        return createMagicServices(resources);
     return std::make_unique<EmptyGameServices>();
 }
 
@@ -99,8 +101,7 @@ std::unique_ptr<LibrarySession> LibrarySession::open(const vx::foundation::Libra
     parts->game = createGameServices(resources);
 
     parts->window = std::make_unique<MainWindow>(info, parts->catalog.get(), parts->collection.get(),
-                                                 parts->decks.get(), parts->game->catalogSync(),
-                                                 parts->images.get(), parts->imageRecords.get());
+                                                 parts->decks.get(), parts->game->sources(), parts->images.get());
     QObject::connect(parts->imageLibrary.get(), &vx::services::ImageLibrary::statusChanged,
                      parts->window.get(), &MainWindow::showStatus);
     return std::unique_ptr<LibrarySession>(new LibrarySession(std::move(parts)));

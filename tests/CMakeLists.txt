@@ -33,6 +33,7 @@ set_tests_properties(tst_deck_pages PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offs
 vx_add_test(tst_library_switch app/tst_library_switch.cpp
     ${PROJECT_SOURCE_DIR}/src/app/library_session.cpp
     ${PROJECT_SOURCE_DIR}/src/app/pokemon_services.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/magic_services.cpp
     ${PROJECT_SOURCE_DIR}/src/app/main_window.cpp
     ${PROJECT_SOURCE_DIR}/src/app/main_menu.cpp
     ${PROJECT_SOURCE_DIR}/src/app/sources_page.cpp
@@ -51,6 +52,10 @@ target_link_libraries(tst_pocket_database_parser PRIVATE vx_catalog_sources)
 
 vx_add_test(tst_pokemon_tcg_data catalog_sources/tst_pokemon_tcg_data.cpp)
 target_link_libraries(tst_pokemon_tcg_data PRIVATE vx_catalog_sources)
+
+# Magic: Scryfall e MTGJSON
+vx_add_test(tst_magic_sources catalog_sources/tst_magic_sources.cpp)
+target_link_libraries(tst_magic_sources PRIVATE vx_catalog_sources vx_services)
 
 vx_add_test(tst_image_library services/tst_image_library.cpp)
 target_link_libraries(tst_image_library PRIVATE vx_services)

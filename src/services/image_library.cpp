@@ -36,6 +36,10 @@ bool isPokemonTcgImage(const QUrl &url)
 {
     return url.host() == kPokemonTcgHost || url.host() == kScrydexHost;
 }
+
+// Scryfall (Magic): JPG; base https://cards.scryfall.io/front/8/4/<uuid>,
+// pequena em /normal/front/...jpg e grande em /large/front/...jpg
+const QString kScryfallHost = QStringLiteral("cards.scryfall.io");
 const QString kStatusOk = QStringLiteral("ok");
 const QString kStatusUnavailable = QStringLiteral("unavailable");
 
@@ -110,6 +114,10 @@ QString ImageLibrary::relativePathFor(const QString &baseUrl, const QString &qua
         // scrydex/pokemon/coleção-número/qualidade.png
         return QStringLiteral("scrydex/") + path + u'/' + quality + QStringLiteral(".png");
     }
+    if (url.host() == kScryfallHost) {
+        // scryfall/front/8/4/<uuid>/qualidade.jpg (o uuid já é da impressão no idioma)
+        return QStringLiteral("scryfall/") + path + u'/' + quality + QStringLiteral(".jpg");
+    }
     const QString source = url.host() == kTcgdexHost ? QStringLiteral("tcgdex") : url.host();
     // Cartas: fonte/idioma/série/coleção/número/qualidade.webp
     // Coleções: sets/fonte/idioma/série/coleção/logo.webp
@@ -125,6 +133,12 @@ QString ImageLibrary::downloadUrlFor(const QString &baseUrl, const QString &qual
         return baseUrl + (quality == u"high" ? QStringLiteral("_hires.png") : QStringLiteral(".png"));
     if (host == kScrydexHost)
         return baseUrl + (quality == u"high" ? QStringLiteral("/large") : QStringLiteral("/small"));
+    if (host == kScryfallHost) {
+        QUrl url(baseUrl);
+        url.setPath((quality == u"high" ? QStringLiteral("/large") : QStringLiteral("/normal")) + url.path()
+                    + QStringLiteral(".jpg"));
+        return url.toString();
+    }
     if (isCardQuality(quality))
         return baseUrl + u'/' + quality + u'.' + extension;
     return baseUrl + u'.' + extension;
@@ -171,6 +185,13 @@ storage::ImageRecord ImageLibrary::makeRecord(const QString &baseUrl, const QStr
             record.ownerId = segments.last();
         else if (segments.size() >= 2)
             record.ownerId = segments.at(segments.size() - 2) + u'-' + segments.last();
+        return record;
+    }
+    if (QUrl(baseUrl).host() == kScryfallHost) {
+        // Dono: a impressão da Scryfall (uuid); o idioma fica no catálogo
+        record.ownerType = QStringLiteral("card");
+        if (!segments.isEmpty())
+            record.ownerId = segments.last();
         return record;
     }
     if (!segments.isEmpty())
