@@ -1,5 +1,9 @@
 #pragma once
 
+#include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QList>
 #include <QString>
 
@@ -13,6 +17,17 @@ enum DetailLevel : int {
     DetailInSet = 2,    // item dentro da coleção (ex.: cartas em /sets/{id})
     DetailFull = 3,     // detalhe completo (ex.: /cards/{id})
 };
+
+// Acabamentos em que uma carta foi impressa (bits; "variants" do TCGdex).
+enum CardVariant : int {
+    VariantUnknown = 0, // ainda sem o detalhe que diz quais existem
+    VariantNormal = 1,  // básica         -> TAG "B"
+    VariantHolo = 2,    // foil (holo)    -> TAG "F"
+    VariantReverse = 4, // reverse foil   -> TAG "RF"
+};
+
+// Valor de Card::variants quando ainda não se sabe os acabamentos.
+constexpr int kVariantsUnknown = -1;
 
 // Coleção/expansão de um jogo (ex.: "Dominação Genética").
 struct CardSet
@@ -48,6 +63,7 @@ struct Card
     bool detailsLoaded = false; // raridade já consultada na fonte
     QString sourceJson;         // JSON original da fonte (regra R2)
     int detailLevel = DetailNone;
+    int variants = kVariantsUnknown; // bits de CardVariant
 };
 
 // Carta pronta para exibir, com os dados da coleção que a tela precisa.
@@ -62,6 +78,107 @@ struct CatalogEntry
 inline QString catalogKey(const QString &language, const QString &id)
 {
     return language + u'/' + id;
+}
+
+// Chave de uma carta da coleção do usuário: id (igual em todos os idiomas)
+// + acabamento (CardVariant; 0 enquanto as variantes são desconhecidas).
+inline QString ownedKey(const QString &cardId, int variant)
+{
+    return cardId + u'#' + QString::number(variant);
+}
+
+// Quantidade que o usuário tem, por ownedKey. Só entram quantidades > 0.
+using OwnedQuantities = QHash<QString, int>;
+
+// TCGdex marca com variantId "generated" as variantes que ainda não foram
+// conferidas (coleção recém-lançada): vêm todas como "só básica".
+inline bool variantsAreGenerated(const QJsonObject &card)
+{
+    const QJsonArray detailed = card.value(QLatin1String("variants_detailed")).toArray();
+    if (detailed.isEmpty())
+        return false;
+    for (const QJsonValue &variant : detailed) {
+        if (variant.toObject().value(QLatin1String("variantId")).toString() != QLatin1String("generated"))
+            return false;
+    }
+    return true;
+}
+
+// Acabamentos com preço no TCGplayer: normal -> B, holofoil -> F,
+// reverse-holofoil -> RF. kVariantsUnknown se não houver nenhum.
+inline int variantsFromTcgplayerPricing(const QJsonObject &card)
+{
+    const QJsonObject tcgplayer = card.value(QLatin1String("pricing")).toObject()
+                                      .value(QLatin1String("tcgplayer")).toObject();
+    int bits = 0;
+    if (tcgplayer.value(QLatin1String("normal")).isObject())
+        bits |= VariantNormal;
+    if (tcgplayer.value(QLatin1String("holofoil")).isObject())
+        bits |= VariantHolo;
+    if (tcgplayer.value(QLatin1String("reverse-holofoil")).isObject())
+        bits |= VariantReverse;
+    return bits == 0 ? kVariantsUnknown : bits;
+}
+
+// Bits de CardVariant a partir do JSON da carta (com a chave "variants") ou
+// do próprio objeto "variants". kVariantsUnknown se o JSON não disser.
+// Variantes geradas automaticamente pelo TCGdex dão lugar aos acabamentos
+// com preço no TCGplayer, quando houver.
+inline int variantsFromJson(const QByteArray &json)
+{
+    const QJsonObject root = QJsonDocument::fromJson(json).object();
+    if (variantsAreGenerated(root)) {
+        const int fromPricing = variantsFromTcgplayerPricing(root);
+        if (fromPricing != kVariantsUnknown)
+            return fromPricing;
+    }
+    const QJsonObject variants = root.value(QLatin1String("variants")).isObject()
+                                     ? root.value(QLatin1String("variants")).toObject()
+                                     : root;
+    if (!variants.contains(QLatin1String("normal")) && !variants.contains(QLatin1String("holo"))
+        && !variants.contains(QLatin1String("reverse")))
+        return kVariantsUnknown;
+
+    int bits = 0;
+    if (variants.value(QLatin1String("normal")).toBool())
+        bits |= VariantNormal;
+    if (variants.value(QLatin1String("holo")).toBool())
+        bits |= VariantHolo;
+    if (variants.value(QLatin1String("reverse")).toBool())
+        bits |= VariantReverse;
+    return bits;
+}
+
+// Acabamentos a exibir, na ordem B, F, RF. Sem informação (ou nenhum dos três
+// marcado), uma única entrada VariantUnknown: a carta aparece uma vez, sem TAG.
+inline QList<CardVariant> variantList(int bits)
+{
+    QList<CardVariant> list;
+    if (bits > 0) {
+        for (CardVariant variant : {VariantNormal, VariantHolo, VariantReverse}) {
+            if (bits & variant)
+                list << variant;
+        }
+    }
+    if (list.isEmpty())
+        list << VariantUnknown;
+    return list;
+}
+
+// TAG mostrada no topo da carta.
+inline QString variantTag(CardVariant variant)
+{
+    switch (variant) {
+    case VariantNormal:
+        return QStringLiteral("B");
+    case VariantHolo:
+        return QStringLiteral("F");
+    case VariantReverse:
+        return QStringLiteral("RF");
+    case VariantUnknown:
+        break;
+    }
+    return {};
 }
 
 } // namespace vx::domain

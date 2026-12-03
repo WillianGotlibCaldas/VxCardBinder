@@ -1,0 +1,135 @@
+#pragma once
+
+#include "domain/deck.h"
+
+#include <QHash>
+#include <QList>
+#include <QWidget>
+
+#include <functional>
+
+class QCheckBox;
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QListView;
+class QModelIndex;
+class QProgressBar;
+class QPushButton;
+class QSlider;
+class QTimer;
+class QToolButton;
+
+namespace vx::storage {
+class DeckRepository;
+}
+namespace vx::ui {
+class CardDelegate;
+class CardListModel;
+class DeckCardProxy;
+class DeckContents;
+class ImageCache;
+}
+
+// Montagem de um deck:
+//   topo                : voltar, nome do deck, tamanho das cartas e "Salvar"
+//   em cima, à esquerda : cartas no deck (contador [-] [+] em cada uma)
+//   em cima, à direita  : estatísticas (total, Pokémon, Treinadores,
+//                         Ginásios/Estádios, ACE SPEC, Energias)
+//   embaixo             : cartas da coleção; clique coloca uma cópia no deck
+// Nada é salvo sozinho: "Salvar" (Ctrl+S) grava nome e cartas. Ao sair com
+// alterações pendentes, pergunta se quer salvar.
+class DeckEditorPage : public QWidget
+{
+    Q_OBJECT
+
+public:
+    // Resposta à pergunta "salvar antes de sair?"
+    enum class LeaveChoice { Save, Discard, Cancel };
+
+    DeckEditorPage(vx::storage::DeckRepository *decks, vx::ui::CardListModel *cards, vx::ui::ImageCache *images,
+                   QWidget *parent = nullptr);
+
+    // `created`: deck novo; o nome fica selecionado para digitar
+    void openDeck(qint64 deckId, bool created);
+
+    bool hasUnsavedChanges() const { return m_dirty; }
+    // Grava nome e cartas; false se der erro (as alterações continuam pendentes)
+    bool save();
+    // Antes de sair da tela: sem alterações, true. Com alterações, pergunta;
+    // true se pode sair (salvou ou descartou), false se cancelou.
+    bool confirmLeave();
+
+    // Tamanho das cartas nas duas grades, em % do tamanho normal
+    static constexpr int kMinCardScale = 40;
+    static constexpr int kMaxCardScale = 130;
+    static constexpr int kDefaultCardScale = 70;
+    void setCardScale(int percent);
+    int cardScale() const;
+
+    // Troca a caixa de diálogo da pergunta (testes)
+    void setLeavePrompt(std::function<LeaveChoice()> prompt) { m_leavePrompt = std::move(prompt); }
+
+signals:
+    void backRequested();
+    void statusMessage(const QString &message);
+
+protected:
+    // Ctrl + roda do mouse sobre as cartas muda o tamanho
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+private:
+    QWidget *createHeader();
+    QWidget *createStatsPanel();
+    QWidget *createCollectionBar();
+    QWidget *createIconFilterBar(QWidget *parent);
+    void updateIconFilters(); // botões marcados -> filtros da coleção
+    void setCollectionNewestFirst(bool newest); // ordem da coleção + texto do botão
+    void addFromCollection(const QModelIndex &index);
+    void step(const QModelIndex &index, int delta);
+    void addCard(const QModelIndex &catalogIndex);
+    void updateStats();
+    void setDirty(bool dirty);
+    void showNotice(const QString &text);
+    LeaveChoice askToSave();
+
+    vx::storage::DeckRepository *m_decks;
+    vx::ui::CardListModel *m_cards;
+    vx::ui::DeckContents *m_contents;
+    vx::ui::DeckCardProxy *m_deckProxy;
+    vx::ui::DeckCardProxy *m_collectionProxy;
+    qint64 m_deckId = 0;
+    bool m_dirty = false; // nome ou cartas mudaram e ainda não foram salvos
+    QString m_savedName;
+    std::function<LeaveChoice()> m_leavePrompt;
+
+    QLineEdit *m_nameEdit = nullptr;
+    QSlider *m_scaleSlider = nullptr;
+    QLabel *m_scaleValue = nullptr;
+    QPushButton *m_saveButton = nullptr;
+    QLabel *m_unsavedLabel = nullptr;
+    QListView *m_deckView = nullptr;
+    QListView *m_collectionView = nullptr;
+    vx::ui::CardDelegate *m_deckDelegate = nullptr;
+    vx::ui::CardDelegate *m_collectionDelegate = nullptr;
+    QLabel *m_emptyDeckHint = nullptr;
+    QComboBox *m_formatBox = nullptr;
+    vx::domain::DeckFormat m_savedFormat = vx::domain::DeckFormat::Standard;
+    QLabel *m_totalLabel = nullptr;
+    QProgressBar *m_totalBar = nullptr;
+    QLabel *m_statusLabel = nullptr;   // "Deck válido" / "Deck incompleto"
+    QLabel *m_problemsLabel = nullptr; // o que falta para o deck valer
+    QHash<QString, QLabel *> m_statValues;     // valor de cada linha, por chave
+    QHash<QString, QList<QWidget *>> m_statRows; // bolinha, nome e valor
+    QLabel *m_notice = nullptr;
+    QLabel *m_collectionCount = nullptr;
+    QLineEdit *m_search = nullptr;
+    // Filtros por ícone da coleção: tipos elementais e grupos (marcáveis)
+    QList<QToolButton *> m_elementButtons;
+    QList<QToolButton *> m_kindButtons;
+    QToolButton *m_clearFilters = nullptr;
+    QToolButton *m_orderButton = nullptr; // mais antigas / mais novas primeiro
+    QCheckBox *m_showAll = nullptr;
+    QCheckBox *m_onlyFormat = nullptr;
+    QTimer *m_noticeTimer = nullptr;
+};

@@ -2,6 +2,7 @@
 
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QTimeZone>
 #include <QVariant>
 
 namespace vx::storage {
@@ -41,6 +42,25 @@ const QString kPriorityCtes = QStringLiteral(
 
 const QString kSetOrder = QStringLiteral(
     "ds.serie_date, COALESCE(ds.serie_id, ds.id), COALESCE(ds.release_date, '9999'), ds.id");
+
+// Menu lateral: lista única, da coleção mais recente para a mais antiga
+const QString kSetNewestFirst = QStringLiteral("COALESCE(ds.release_date, '0000') DESC, ds.id");
+
+// Símbolo que pode ser baixado: tem URL e a biblioteca não o marcou como
+// indisponível
+const QString kUsableSymbol = QStringLiteral(
+    "%1.symbol_url IS NOT NULL AND NOT EXISTS (SELECT 1 FROM images i"
+    " WHERE i.source_url = %1.symbol_url AND i.quality = 'symbol' AND i.status = 'unavailable')");
+const QString kUsableSymbolSetIds =
+    QStringLiteral("SELECT u.id FROM card_sets u WHERE ") + kUsableSymbol.arg(QStringLiteral("u"));
+
+// Símbolo exibido (regra R1): o do idioma exibido, o de outro idioma do
+// catálogo, o de outra fonte (extra_set_images) e, por último, o que houver
+const QString kDisplaySymbol = QStringLiteral(
+    "COALESCE((SELECT x.symbol_url FROM set_ranked x WHERE x.id = ds.id AND ") + kUsableSymbol.arg(QStringLiteral("x"))
+    + QStringLiteral(" ORDER BY x.rank LIMIT 1),"
+                     " (SELECT e.symbol_url FROM extra_set_images e WHERE e.set_id = ds.id),"
+                     " ds.symbol_url)");
 
 } // namespace
 
@@ -323,6 +343,179 @@ QByteArray CatalogRepository::sourceDocument(const QString &source, const QStrin
     return query.value(0).toString().toUtf8();
 }
 
+QDateTime CatalogRepository::sourceDocumentFetchedAt(const QString &source, const QString &language,
+                                                     const QString &endpoint, const QString &key) const
+{
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral(
+        "SELECT fetched_at FROM source_documents"
+        " WHERE source = :source AND language = :language AND endpoint = :endpoint AND doc_key = :doc_key"));
+    query.bindValue(QStringLiteral(":source"), source);
+    query.bindValue(QStringLiteral(":language"), language);
+    query.bindValue(QStringLiteral(":endpoint"), endpoint);
+    query.bindValue(QStringLiteral(":doc_key"), key.isNull() ? QStringLiteral("") : key);
+    if (!query.exec() || !query.next())
+        return {};
+    // datetime('now') do SQLite: "aaaa-mm-dd hh:mm:ss" em UTC
+    QDateTime when = QDateTime::fromString(query.value(0).toString(), QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+    when.setTimeZone(QTimeZone::UTC);
+    return when;
+}
+
+bool CatalogRepository::saveExtraCardImages(const QString &source, const QList<ExtraCardImage> &images)
+{
+    return inTransaction([&] {
+        QSqlQuery query(m_db);
+        query.prepare(QStringLiteral(
+            "INSERT INTO extra_card_images (card_id, source, image_url, source_card_id)"
+            " VALUES (:card_id, :source, :image_url, :source_card_id)"
+            " ON CONFLICT(card_id) DO UPDATE SET"
+            "   source = excluded.source, image_url = excluded.image_url,"
+            "   source_card_id = excluded.source_card_id, fetched_at = datetime('now')"));
+        for (const ExtraCardImage &image : images) {
+            query.bindValue(QStringLiteral(":card_id"), image.cardId);
+            query.bindValue(QStringLiteral(":source"), source);
+            query.bindValue(QStringLiteral(":image_url"), image.imageUrl);
+            query.bindValue(QStringLiteral(":source_card_id"), nullIfEmpty(image.sourceCardId));
+            if (!query.exec())
+                return fail(query.lastError().text());
+        }
+        return true;
+    });
+}
+
+bool CatalogRepository::saveExtraSetImages(const QString &source, const QList<ExtraSetImage> &images)
+{
+    return inTransaction([&] {
+        QSqlQuery query(m_db);
+        query.prepare(QStringLiteral(
+            "INSERT INTO extra_set_images (set_id, source, symbol_url, source_set_id)"
+            " VALUES (:set_id, :source, :symbol_url, :source_set_id)"
+            " ON CONFLICT(set_id) DO UPDATE SET"
+            "   source = excluded.source, symbol_url = excluded.symbol_url,"
+            "   source_set_id = excluded.source_set_id, fetched_at = datetime('now')"));
+        for (const ExtraSetImage &image : images) {
+            query.bindValue(QStringLiteral(":set_id"), image.setId);
+            query.bindValue(QStringLiteral(":source"), source);
+            query.bindValue(QStringLiteral(":symbol_url"), image.symbolUrl);
+            query.bindValue(QStringLiteral(":source_set_id"), nullIfEmpty(image.sourceSetId));
+            if (!query.exec())
+                return fail(query.lastError().text());
+        }
+        return true;
+    });
+}
+
+QList<domain::CardSet> CatalogRepository::setsWithoutSymbol(const QString &nameLanguage) const
+{
+    QList<domain::CardSet> sets;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    query.prepare(QStringLiteral(
+        "SELECT s.id,"
+        "       COALESCE(MAX(CASE WHEN s.language = :language THEN s.name END), MAX(s.name)),"
+        "       MAX(s.serie_id),"
+        "       COALESCE(MAX(CASE WHEN s.language = :language THEN s.release_date END), MAX(s.release_date))"
+        " FROM card_sets s"
+        " WHERE EXISTS (SELECT 1 FROM cards c WHERE c.set_id = s.id)"
+        "   AND NOT EXISTS (SELECT 1 FROM extra_set_images e WHERE e.set_id = s.id)"
+        "   AND s.id NOT IN (") + kUsableSymbolSetIds + QStringLiteral(")"
+        " GROUP BY s.id"
+        " ORDER BY s.id"));
+    query.bindValue(QStringLiteral(":language"), nameLanguage);
+    if (!query.exec()) {
+        fail(query.lastError().text());
+        return sets;
+    }
+    while (query.next()) {
+        domain::CardSet set;
+        set.id = query.value(0).toString();
+        set.name = query.value(1).toString();
+        set.serieId = query.value(2).toString();
+        set.releaseDate = query.value(3).toString();
+        sets << set;
+    }
+    return sets;
+}
+
+CatalogRepository::SourceStatistics CatalogRepository::sourceStatistics() const
+{
+    SourceStatistics stats;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    auto run = [&](const QString &sql, const std::function<void()> &row) {
+        if (!query.exec(sql)) {
+            fail(query.lastError().text());
+            return;
+        }
+        while (query.next())
+            row();
+    };
+    run(QStringLiteral("SELECT language, COUNT(*), MAX(fetched_at) FROM cards GROUP BY language"), [&] {
+        const QString language = query.value(0).toString();
+        stats.cardsByLanguage.insert(language, query.value(1).toInt());
+        stats.lastFetchByLanguage.insert(language, query.value(2).toString());
+    });
+    run(QStringLiteral("SELECT language, COUNT(*), MAX(fetched_at) FROM card_sets GROUP BY language"), [&] {
+        const QString language = query.value(0).toString();
+        stats.setsByLanguage.insert(language, query.value(1).toInt());
+        const QString last = query.value(2).toString();
+        if (last > stats.lastFetchByLanguage.value(language))
+            stats.lastFetchByLanguage.insert(language, last);
+    });
+    run(QStringLiteral("SELECT source, COUNT(*) FROM extra_card_images GROUP BY source"),
+        [&] { stats.extraImagesBySource.insert(query.value(0).toString(), query.value(1).toInt()); });
+    run(QStringLiteral("SELECT source, MAX(fetched_at) FROM source_documents GROUP BY source"),
+        [&] { stats.lastDocumentBySource.insert(query.value(0).toString(), query.value(1).toString()); });
+    return stats;
+}
+
+int CatalogRepository::countCardsWithoutAnyImage() const
+{
+    QSqlQuery query(m_db);
+    if (!query.exec(QStringLiteral(
+            "SELECT COUNT(*) FROM (SELECT c.id FROM cards c"
+            "  WHERE NOT EXISTS (SELECT 1 FROM extra_card_images e WHERE e.card_id = c.id)"
+            "  GROUP BY c.id HAVING MAX(c.image_url IS NOT NULL) = 0)"))
+        || !query.next()) {
+        fail(query.lastError().text());
+        return 0;
+    }
+    return query.value(0).toInt();
+}
+
+QList<domain::Card> CatalogRepository::cardsWithoutImage(const QString &setId, const QString &nameLanguage) const
+{
+    QList<domain::Card> cards;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    query.prepare(QStringLiteral(
+        "SELECT c.id,"
+        "       COALESCE(MAX(CASE WHEN c.language = :language THEN c.local_id END), MAX(c.local_id)),"
+        "       COALESCE(MAX(CASE WHEN c.language = :language THEN c.name END), MAX(c.name))"
+        " FROM cards c"
+        " WHERE c.set_id = :set_id"
+        "   AND NOT EXISTS (SELECT 1 FROM extra_card_images e WHERE e.card_id = c.id)"
+        " GROUP BY c.id"
+        " HAVING MAX(c.image_url IS NOT NULL) = 0"
+        " ORDER BY MIN(c.position), c.id"));
+    query.bindValue(QStringLiteral(":language"), nameLanguage);
+    query.bindValue(QStringLiteral(":set_id"), setId);
+    if (!query.exec()) {
+        fail(query.lastError().text());
+        return cards;
+    }
+    while (query.next()) {
+        domain::Card card;
+        card.id = query.value(0).toString();
+        card.setId = setId;
+        card.localId = query.value(1).toString();
+        card.name = query.value(2).toString();
+        cards << card;
+    }
+    return cards;
+}
+
 namespace {
 
 QString placeholders(qsizetype count)
@@ -470,11 +663,11 @@ QList<domain::CardSet> CatalogRepository::loadDisplaySets() const
     QSqlQuery query(m_db);
     query.setForwardOnly(true);
     const bool prepared = prepareWithPriority(query, QStringLiteral(
-        "SELECT ds.language, ds.id, ds.name, ds.serie_id, ds.serie_name, ds.release_date, ds.logo_url,"
-        "       ds.symbol_url, ds.card_count_total, ds.card_count_official, ds.position"
+        "SELECT ds.language, ds.id, ds.name, ds.serie_id, ds.serie_name, ds.release_date, ds.logo_url, ")
+        + kDisplaySymbol + QStringLiteral(", ds.card_count_total, ds.card_count_official, ds.position"
         " FROM ordered_set ds"
         " WHERE EXISTS (SELECT 1 FROM cards c JOIN prio p ON p.language = c.language WHERE c.set_id = ds.id)"
-        " ORDER BY ") + kSetOrder);
+        " ORDER BY ") + kSetNewestFirst);
     if (!prepared)
         return sets;
     if (!query.exec()) {
@@ -504,6 +697,13 @@ QList<domain::CatalogEntry> CatalogRepository::loadCatalog() const
     QList<domain::CatalogEntry> entries;
     QSqlQuery query(m_db);
     query.setForwardOnly(true);
+
+    // Um "?" por idioma só-básica; lista vazia vira NULL (IN (NULL) é falso)
+    QStringList placeholders;
+    for (qsizetype i = 0; i < m_normalOnlyLanguages.size(); ++i)
+        placeholders << QStringLiteral("?");
+    const QString normalOnly = placeholders.isEmpty() ? QStringLiteral("NULL") : placeholders.join(u',');
+
     // Uma linha por id de carta, do idioma de maior prioridade. A ordem dentro
     // da coleção segue o idioma mais completo (o último da lista).
     const bool prepared = prepareWithPriority(query, QStringLiteral(
@@ -512,11 +712,35 @@ QList<domain::CatalogEntry> CatalogRepository::loadCatalog() const
         "          ROW_NUMBER() OVER (PARTITION BY c.id ORDER BY p.rank) AS rn"
         "   FROM cards c JOIN prio p ON p.language = c.language)"
         " SELECT ch.language, ch.id, ch.set_id, ch.local_id, ch.name,"
-        "        COALESCE(ch.image_url, (SELECT x.image_url FROM cards x JOIN prio p ON p.language = x.language"
-        "                                WHERE x.id = ch.id AND x.image_url IS NOT NULL"
-        "                                ORDER BY p.rank LIMIT 1)),"
+        // Imagem: idioma de maior prioridade que a tenha; depois a de outra
+        // fonte (pokemontcg.io); por último a do pacote do Pocket (vxpack:)
+        "        COALESCE((SELECT x.image_url FROM cards x JOIN prio p ON p.language = x.language"
+        "                   WHERE x.id = ch.id AND x.image_url IS NOT NULL AND x.image_url NOT LIKE 'vxpack:%'"
+        "                   ORDER BY p.rank LIMIT 1),"
+        "                 (SELECT e.image_url FROM extra_card_images e WHERE e.card_id = ch.id),"
+        "                 (SELECT x.image_url FROM cards x JOIN prio p ON p.language = x.language"
+        "                   WHERE x.id = ch.id AND x.image_url LIKE 'vxpack:%'"
+        "                   ORDER BY p.rank LIMIT 1)),"
         "        ch.rarity, ch.category, ch.illustrator, ch.position, ch.details_loaded,"
-        "        ds.name, ds.card_count_official"
+        "        ds.name, ds.card_count_official,"
+        // Variantes: objeto "variants" do idioma preferido que o tenha. Se o
+        // TCGdex gerou as variantes sozinho, um JSON enxuto com o necessário
+        // para domain::variantsFromJson usar os preços do TCGplayer
+        "        (SELECT CASE WHEN json_extract(x.source_json, '$.variants_detailed[0].variantId') = 'generated'"
+        "                THEN json_object("
+        "                  'variants', json(json_extract(x.source_json, '$.variants')),"
+        "                  'variants_detailed', (SELECT json_group_array(json_object('variantId',"
+        "                                                json_extract(d.value, '$.variantId')))"
+        "                                        FROM json_each(x.source_json, '$.variants_detailed') d),"
+        "                  'pricing', json_object('tcgplayer',"
+        "                                         json(json_extract(x.source_json, '$.pricing.tcgplayer'))))"
+        "                ELSE json_extract(x.source_json, '$.variants') END"
+        "           FROM cards x JOIN prio p ON p.language = x.language"
+        "          WHERE x.id = ch.id AND x.source_json LIKE '%\"variants\"%'"
+        "            AND CASE WHEN json_valid(x.source_json)"
+        "                     THEN json_type(x.source_json, '$.variants') = 'object' ELSE 0 END"
+        "          ORDER BY p.rank LIMIT 1),"
+        "        EXISTS (SELECT 1 FROM cards x WHERE x.id = ch.id AND x.language IN (") + normalOnly + QStringLiteral("))"
         " FROM chosen ch JOIN ordered_set ds ON ds.id = ch.set_id"
         " WHERE ch.rn = 1"
         " ORDER BY ") + kSetOrder + QStringLiteral(
@@ -524,6 +748,8 @@ QList<domain::CatalogEntry> CatalogRepository::loadCatalog() const
         "   WHERE x.id = ch.id ORDER BY p.rank DESC LIMIT 1), ch.id"));
     if (!prepared)
         return entries;
+    for (const QString &language : m_normalOnlyLanguages)
+        query.addBindValue(language);
     if (!query.exec()) {
         fail(query.lastError().text());
         return entries;
@@ -543,6 +769,10 @@ QList<domain::CatalogEntry> CatalogRepository::loadCatalog() const
         entry.card.detailsLoaded = query.value(10).toBool();
         entry.setName = query.value(11).toString();
         entry.setOfficialCount = query.value(12).toInt();
+        if (!query.value(13).isNull())
+            entry.card.variants = domain::variantsFromJson(query.value(13).toString().toUtf8());
+        if (entry.card.variants == domain::kVariantsUnknown && query.value(14).toBool())
+            entry.card.variants = domain::VariantNormal;
         entries << entry;
     }
     return entries;

@@ -37,6 +37,25 @@ bool ImageRepository::upsert(const ImageRecord &record)
     return true;
 }
 
+QHash<QString, int> ImageRepository::countCardImagesBySource() const
+{
+    QHash<QString, int> counts;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    if (!query.exec(QStringLiteral(
+            "SELECT substr(file_path, 1, instr(file_path, '/') - 1), language, COUNT(*) FROM images"
+            " WHERE status = 'ok' AND owner_type = 'card' AND quality = 'low'"
+            " GROUP BY 1, 2"))) {
+        m_lastError = query.lastError().text();
+        return counts;
+    }
+    while (query.next()) {
+        const QString key = query.value(0).toString() + u'/' + query.value(1).toString();
+        counts[key] += query.value(2).toInt();
+    }
+    return counts;
+}
+
 QList<ImageRecord> ImageRepository::loadAll() const
 {
     QList<ImageRecord> records;

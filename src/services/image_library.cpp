@@ -27,6 +27,15 @@ constexpr int kMinBackoffMs = 5'000;
 constexpr int kMaxBackoffMs = 120'000;
 
 const QString kTcgdexHost = QStringLiteral("assets.tcgdex.net");
+// pokemontcg.io: só PNG; pequena em <base>.png, grande em <base>_hires.png
+const QString kPokemonTcgHost = QStringLiteral("images.pokemontcg.io");
+// Servidor das coleções novas do pokemontcg.io: PNG em <base>/small e <base>/large
+const QString kScrydexHost = QStringLiteral("images.scrydex.com");
+
+bool isPokemonTcgImage(const QUrl &url)
+{
+    return url.host() == kPokemonTcgHost || url.host() == kScrydexHost;
+}
 const QString kStatusOk = QStringLiteral("ok");
 const QString kStatusUnavailable = QStringLiteral("unavailable");
 
@@ -45,6 +54,13 @@ bool looksLikeImage(const QByteArray &bytes)
     if (bytes.startsWith("\x89PNG"))
         return true;
     return bytes.startsWith("\xFF\xD8");
+}
+
+// Imagem de pacote instalado na biblioteca (ex.: pacote do TCG Pocket):
+// o arquivo é colocado na pasta por quem instala o pacote, nunca baixado aqui
+bool isPackUrl(const QString &baseUrl)
+{
+    return baseUrl.startsWith(u"vxpack:");
 }
 
 QStringList pathSegments(const QString &baseUrl)
@@ -85,8 +101,16 @@ QString ImageLibrary::recordKey(const QString &baseUrl, const QString &quality)
 QString ImageLibrary::relativePathFor(const QString &baseUrl, const QString &quality, const QString &extension)
 {
     const QUrl url(baseUrl);
-    const QString source = url.host() == kTcgdexHost ? QStringLiteral("tcgdex") : url.host();
     const QString path = pathSegments(baseUrl).join(u'/');
+    if (url.host() == kPokemonTcgHost) {
+        // pokemontcg/coleção/número/qualidade.png (sempre PNG, em inglês)
+        return QStringLiteral("pokemontcg/") + path + u'/' + quality + QStringLiteral(".png");
+    }
+    if (url.host() == kScrydexHost) {
+        // scrydex/pokemon/coleção-número/qualidade.png
+        return QStringLiteral("scrydex/") + path + u'/' + quality + QStringLiteral(".png");
+    }
+    const QString source = url.host() == kTcgdexHost ? QStringLiteral("tcgdex") : url.host();
     // Cartas: fonte/idioma/série/coleção/número/qualidade.webp
     // Coleções: sets/fonte/idioma/série/coleção/logo.webp
     if (isCardQuality(quality))
@@ -96,6 +120,11 @@ QString ImageLibrary::relativePathFor(const QString &baseUrl, const QString &qua
 
 QString ImageLibrary::downloadUrlFor(const QString &baseUrl, const QString &quality, const QString &extension)
 {
+    const QString host = QUrl(baseUrl).host();
+    if (host == kPokemonTcgHost)
+        return baseUrl + (quality == u"high" ? QStringLiteral("_hires.png") : QStringLiteral(".png"));
+    if (host == kScrydexHost)
+        return baseUrl + (quality == u"high" ? QStringLiteral("/large") : QStringLiteral("/small"));
     if (isCardQuality(quality))
         return baseUrl + u'/' + quality + u'.' + extension;
     return baseUrl + u'.' + extension;
@@ -134,6 +163,16 @@ storage::ImageRecord ImageLibrary::makeRecord(const QString &baseUrl, const QStr
     record.quality = quality;
     record.filePath = relativePathFor(baseUrl, quality);
     const QStringList segments = pathSegments(baseUrl);
+    if (isPokemonTcgImage(QUrl(baseUrl))) {
+        // Em inglês. Dono: carta do pokemontcg.io ("sm75-1", "me55c-4")
+        record.language = QStringLiteral("en");
+        record.ownerType = QStringLiteral("card");
+        if (QUrl(baseUrl).host() == kScrydexHost && !segments.isEmpty())
+            record.ownerId = segments.last();
+        else if (segments.size() >= 2)
+            record.ownerId = segments.at(segments.size() - 2) + u'-' + segments.last();
+        return record;
+    }
     if (!segments.isEmpty())
         record.language = segments.first();
     if (isCardQuality(quality)) {
@@ -197,6 +236,12 @@ QString ImageLibrary::fileFor(const QString &baseUrl, const QString &quality, St
         m_records.insert(key, record);
         setState(State::Ready);
         return existing.absoluteFilePath();
+    }
+    if (isPackUrl(baseUrl)) {
+        // Pacote ainda não instalado: sem imagem por enquanto, sem marcar
+        // como indisponível (aparece assim que o pacote for instalado)
+        setState(State::Unavailable);
+        return {};
     }
 
     enqueue(baseUrl, quality, true);
@@ -343,6 +388,10 @@ void ImageLibrary::finish(const Request &request, const QByteArray &bytes, bool 
 void ImageLibrary::startBackground()
 {
     m_backgroundEnabled = true;
+    // Nova rodada (abertura ou "Atualizar"): fila vazia é montada de novo,
+    // com as imagens que chegaram ao catálogo desde a última vez
+    if (m_background.isEmpty())
+        m_backgroundLoaded = false;
     pump();
 }
 
@@ -370,6 +419,8 @@ void ImageLibrary::refillBackground()
             m_records.insert(key, record);
             return;
         }
+        if (isPackUrl(baseUrl))
+            return; // vem do pacote, não da rede
         m_pending.insert(key);
         m_background.append({baseUrl, quality, false});
     };

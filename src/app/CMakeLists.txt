@@ -4,6 +4,14 @@ qt_add_executable(VxCardBinder WIN32
     main.cpp
     main_window.h
     main_window.cpp
+    main_menu.h
+    main_menu.cpp
+    deck_list_page.h
+    deck_list_page.cpp
+    deck_editor_page.h
+    deck_editor_page.cpp
+    sources_page.h
+    sources_page.cpp
 )
 
 target_compile_definitions(VxCardBinder PRIVATE

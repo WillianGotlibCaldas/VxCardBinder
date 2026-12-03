@@ -1,11 +1,16 @@
+#include "catalog_sources/pocket_database_client.h"
 #include "services/image_library.h"
+#include "services/pocket_image_pack_service.h"
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QTemporaryDir>
 #include <QTest>
 
+using vx::catalog_sources::PocketDatabaseClient;
 using vx::services::ImageLibrary;
+using vx::services::PocketImagePackService;
 
 // Regras de caminho e URL da biblioteca de imagens (regra R4)
 class TestImageLibrary : public QObject
@@ -50,6 +55,60 @@ private slots:
         QVERIFY(ImageLibrary::fallbackUrl(QStringLiteral("https://assets.tcgdex.net/univ/sv/sv01/symbol"), QStringLiteral("en")).isEmpty());
         QVERIFY(ImageLibrary::fallbackUrl(QStringLiteral("https://example.test/pt/a/b"), QStringLiteral("en")).isEmpty());
         QVERIFY(ImageLibrary::fallbackUrl(QStringLiteral("https://assets.tcgdex.net/pt/xy/xy6/1"), QString()).isEmpty());
+    }
+
+    void packImagePath()
+    {
+        // Imagem do pacote do Pocket: mesmo caminho em que o pacote é instalado
+        const QString url = PocketDatabaseClient::packImageUrl(QStringLiteral("PROMO-A"), 5);
+        QCOMPARE(ImageLibrary::relativePathFor(url, QStringLiteral("low")),
+                 PocketImagePackService::libraryPathFor(QStringLiteral("PROMO-A"), QStringLiteral("5")));
+        QCOMPARE(ImageLibrary::relativePathFor(url, QStringLiteral("low")),
+                 QStringLiteral("pocketdb/en/tcgp/PROMO-A/5/low.webp"));
+    }
+
+    void pokemonTcgPaths()
+    {
+        // pokemontcg.io: sempre PNG; grande em _hires.png
+        const QString url = QStringLiteral("https://images.pokemontcg.io/sm75/1");
+        QCOMPARE(ImageLibrary::downloadUrlFor(url, QStringLiteral("low")), url + QStringLiteral(".png"));
+        QCOMPARE(ImageLibrary::downloadUrlFor(url, QStringLiteral("high")), url + QStringLiteral("_hires.png"));
+        QCOMPARE(ImageLibrary::relativePathFor(url, QStringLiteral("low")), QStringLiteral("pokemontcg/sm75/1/low.png"));
+        QVERIFY(ImageLibrary::fallbackUrl(url, QStringLiteral("en")).isEmpty());
+
+        // Coleções novas: servidor scrydex, PNG em /small e /large
+        const QString scrydex = QStringLiteral("https://images.scrydex.com/pokemon/me55c-4");
+        QCOMPARE(ImageLibrary::downloadUrlFor(scrydex, QStringLiteral("low")), scrydex + QStringLiteral("/small"));
+        QCOMPARE(ImageLibrary::downloadUrlFor(scrydex, QStringLiteral("high")), scrydex + QStringLiteral("/large"));
+        QCOMPARE(ImageLibrary::relativePathFor(scrydex, QStringLiteral("low")),
+                 QStringLiteral("scrydex/pokemon/me55c-4/low.png"));
+    }
+
+    void installPackImages()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString extracted = dir.filePath(QStringLiteral("cards-by-set"));
+        const QString library = dir.filePath(QStringLiteral("library"));
+        auto write = [](const QString &path) {
+            QDir().mkpath(QFileInfo(path).absolutePath());
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("RIFF....WEBP");
+        };
+        write(extracted + QStringLiteral("/B3/1.webp"));
+        write(extracted + QStringLiteral("/B3/12.webp"));
+        write(extracted + QStringLiteral("/B3/capa.webp"));    // não é número: ignora
+        write(extracted + QStringLiteral("/B3/2.png"));        // não é webp: ignora
+        write(extracted + QStringLiteral("/a b/1.webp"));      // nome de pasta estranho: ignora
+
+        QCOMPARE(PocketImagePackService::installImages(extracted, library), 2);
+        QVERIFY(QFile::exists(library + QStringLiteral("/pocketdb/en/tcgp/B3/1/low.webp")));
+        QVERIFY(QFile::exists(library + QStringLiteral("/pocketdb/en/tcgp/B3/12/low.webp")));
+
+        // Versão nova do pacote substitui a imagem
+        write(extracted + QStringLiteral("/B3/1.webp"));
+        QCOMPARE(PocketImagePackService::installImages(extracted, library), 1);
     }
 
     void adoptLegacyCache()

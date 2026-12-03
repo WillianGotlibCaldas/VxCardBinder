@@ -1,64 +1,153 @@
 #include "main_window.h"
 
+#include "deck_editor_page.h"
+#include "deck_list_page.h"
+#include "main_menu.h"
+#include "sources_page.h"
 #include "services/catalog_sync_service.h"
 #include "storage/catalog_repository.h"
+#include "storage/collection_repository.h"
 #include "ui/card_delegate.h"
+#include "ui/card_filter_proxy.h"
 #include "ui/card_list_model.h"
+#include "ui/card_row_delegate.h"
 #include "ui/image_cache.h"
 
-#include <QComboBox>
+#include <QAbstractButton>
+#include <QButtonGroup>
+#include <QCloseEvent>
+#include <QDate>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QIcon>
 #include <QLabel>
 #include <QListView>
-#include <QRegularExpression>
-#include <QScrollBar>
-#include <QSortFilterProxyModel>
-#include <QStandardItemModel>
+#include <QPainter>
+#include <QPushButton>
+#include <QSet>
+#include <QSplitter>
+#include <QStackedWidget>
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
+#include <QToolButton>
+#include <QTreeWidget>
+#include <QVBoxLayout>
+
+#include <tuple>
+
+namespace {
+
+constexpr int kSetIdRole = Qt::UserRole + 1;
+constexpr int kSetSymbolRole = Qt::UserRole + 2; // CardSet::symbolUrl
+constexpr int kSetIconSize = 20;
+
+} // namespace
 
 MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
+                       vx::storage::CollectionRepository *collection,
+                       vx::storage::DeckRepository *decks,
                        vx::services::CatalogSyncService *sync,
                        vx::ui::ImageCache *images,
+                       vx::storage::ImageRepository *imageRecords,
                        QWidget *parent)
     : QMainWindow(parent)
     , m_repository(repository)
+    , m_collection(collection)
+    , m_images(images)
+    , m_pages(new QStackedWidget(this))
+    , m_mainMenu(new MainMenu(this))
+    , m_collectionPage(new QSplitter(Qt::Horizontal, this))
+    , m_sourcesPage(new SourcesPage(repository, imageRecords, this))
+    , m_navigationBar(nullptr)
     , m_model(new vx::ui::CardListModel(this))
-    , m_proxy(new QSortFilterProxyModel(this))
+    , m_proxy(new vx::ui::CardFilterProxy(this))
+    , m_setTree(new QTreeWidget(this))
     , m_view(new QListView(this))
-    , m_setFilter(new QComboBox(this))
     , m_countLabel(new QLabel(this))
-    , m_visibleTimer(new QTimer(this))
+    , m_priorityTimer(new QTimer(this))
 {
     setWindowTitle(QStringLiteral("VxCardBinder"));
     resize(1280, 800);
 
-    // Filtro por coleção: compara o id inteiro da coleção
+    // Filtro por coleção (menu lateral) e por posse (barra acima da grade)
     m_proxy->setSourceModel(m_model);
-    m_proxy->setFilterRole(vx::ui::CardListModel::SetKeyRole);
 
-    QToolBar *toolbar = addToolBar(tr("Filtros"));
-    toolbar->setMovable(false);
-    toolbar->addWidget(new QLabel(tr("Coleção: "), this));
-    m_setFilter->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    m_setFilter->setMaxVisibleItems(30);
-    toolbar->addWidget(m_setFilter);
-    connect(m_setFilter, &QComboBox::currentIndexChanged, this, &MainWindow::applySetFilter);
+    // Coleção do usuário: carrega do banco e salva a cada +/-
+    m_model->setQuantities(m_collection->loadQuantities());
+    connect(m_model, &vx::ui::CardListModel::quantityChanged, this, &MainWindow::saveQuantity);
 
-    // Grade de cartas: células de tamanho fixo que se reorganizam com a largura
-    m_view->setViewMode(QListView::IconMode);
+    // Navegação: volta ao menu principal a partir de qualquer área
+    m_navigationBar = addToolBar(tr("Navegação"));
+    m_navigationBar->setMovable(false);
+    m_navigationBar->addAction(tr("Menu principal"), this, &MainWindow::showMainMenu);
+    m_navigationBar->addAction(tr("Fontes de dados"), this, &MainWindow::showSources);
+
+    // Menu lateral: lista única de coleções, com mês/ano de lançamento
+    m_setTree->setColumnCount(2);
+    m_setTree->setHeaderLabels({tr("Coleção"), tr("Lançamento")});
+    m_setTree->setRootIsDecorated(false);
+    m_setTree->setUniformRowHeights(true);
+    m_setTree->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_setTree->header()->setStretchLastSection(false);
+    m_setTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_setTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    m_setTree->setMinimumWidth(240);
+    m_setTree->setIconSize(QSize(kSetIconSize, kSetIconSize));
+    // Símbolo da coleção à esquerda do nome; chega da biblioteca de imagens
+    connect(images, &vx::ui::ImageCache::setSymbolReady, this, &MainWindow::refreshSetIcons);
+    connect(m_setTree, &QTreeWidget::currentItemChanged, this,
+            [this](QTreeWidgetItem *current) { selectSet(current); });
+
+    // Cartas: grade de miniaturas ou lista (botões no canto superior direito).
+    // Modo, fluxo e movimento ficam em setCardViewMode.
     m_view->setResizeMode(QListView::Adjust);
-    m_view->setMovement(QListView::Static);
-    m_view->setWrapping(true);
-    m_view->setUniformItemSizes(true);
     m_view->setLayoutMode(QListView::Batched);
-    m_view->setGridSize(vx::ui::CardDelegate::cellSize() + QSize(12, 12));
     m_view->setSelectionMode(QAbstractItemView::SingleSelection);
     m_view->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     m_view->setMouseTracking(true);
-    m_view->setItemDelegate(new vx::ui::CardDelegate(images, m_view));
+    m_gridDelegate = new vx::ui::CardDelegate(images, m_view);
+    m_rowDelegate = new vx::ui::CardRowDelegate(images, m_view);
     m_view->setModel(m_proxy);
-    setCentralWidget(m_view);
+
+    // Lado direito: filtro Todas / Tenho / Não tenho e botões de visualização
+    // acima das cartas; na lista, os títulos das colunas
+    auto *cardsPane = new QWidget(this);
+    auto *cardsLayout = new QVBoxLayout(cardsPane);
+    cardsLayout->setContentsMargins(0, 0, 0, 0);
+    cardsLayout->setSpacing(0);
+    cardsLayout->addWidget(createCollectionBar());
+    m_rowHeader = new vx::ui::CardRowHeader(m_view, cardsPane);
+    cardsLayout->addWidget(m_rowHeader);
+    cardsLayout->addWidget(m_view, 1);
+    setCardViewMode(CardViewMode::Thumbnails);
+
+    m_collectionPage->addWidget(m_setTree);
+    m_collectionPage->addWidget(cardsPane);
+    m_collectionPage->setStretchFactor(0, 0);
+    m_collectionPage->setStretchFactor(1, 1);
+    m_collectionPage->setChildrenCollapsible(false);
+    m_collectionPage->setSizes({320, 960});
+
+    // Decks: lista de decks e editor, sobre o mesmo catálogo da Coleção
+    m_deckListPage = new DeckListPage(decks, m_model, images, this);
+    m_deckEditorPage = new DeckEditorPage(decks, m_model, images, this);
+    connect(m_deckListPage, &DeckListPage::deckOpened, this, &MainWindow::openDeck);
+    connect(m_deckListPage, &DeckListPage::statusMessage, this, &MainWindow::showStatus);
+    connect(m_deckEditorPage, &DeckEditorPage::backRequested, this, &MainWindow::showDeck);
+    connect(m_deckEditorPage, &DeckEditorPage::statusMessage, this, &MainWindow::showStatus);
+
+    // Páginas: menu principal, Coleção (menu lateral + grade), Decks e editor
+    m_pages->addWidget(m_mainMenu);
+    m_pages->addWidget(m_collectionPage);
+    m_pages->addWidget(m_deckListPage);
+    m_pages->addWidget(m_deckEditorPage);
+    m_pages->addWidget(m_sourcesPage);
+    setCentralWidget(m_pages);
+    connect(m_mainMenu, &MainMenu::collectionRequested, this, &MainWindow::showCollection);
+    connect(m_mainMenu, &MainMenu::deckRequested, this, &MainWindow::showDeck);
+    connect(m_mainMenu, &MainMenu::sourcesRequested, this, &MainWindow::showSources);
 
     statusBar()->addPermanentWidget(m_countLabel);
 
@@ -68,16 +157,27 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     connect(sync, &vx::services::CatalogSyncService::raritiesChecked, m_model, &vx::ui::CardListModel::markRaritiesChecked);
     connect(sync, &vx::services::CatalogSyncService::statusChanged, this, &MainWindow::showStatus);
 
-    // Cartas visíveis: avisa depois que a rolagem para (regra R3)
-    m_visibleTimer->setSingleShot(true);
-    m_visibleTimer->setInterval(300);
-    connect(m_visibleTimer, &QTimer::timeout, this, &MainWindow::emitVisibleCards);
-    connect(m_view->verticalScrollBar(), &QScrollBar::valueChanged, this, &MainWindow::scheduleVisibleCards);
-    connect(m_proxy, &QAbstractItemModel::modelReset, this, &MainWindow::scheduleVisibleCards);
-    connect(m_proxy, &QAbstractItemModel::layoutChanged, this, &MainWindow::scheduleVisibleCards);
-    connect(m_proxy, &QAbstractItemModel::rowsInserted, this, &MainWindow::scheduleVisibleCards);
+    // Linhas entram e saem quando as variantes chegam: atualiza o contador
+    connect(m_proxy, &QAbstractItemModel::rowsInserted, this, &MainWindow::updateCount);
+    connect(m_proxy, &QAbstractItemModel::rowsRemoved, this, &MainWindow::updateCount);
+    connect(m_proxy, &QAbstractItemModel::modelReset, this, &MainWindow::updateCount);
+
+    // Cartas da coleção aberta: avisa uma vez, depois que a troca assenta (regra R3)
+    m_priorityTimer->setSingleShot(true);
+    m_priorityTimer->setInterval(300);
+    connect(m_priorityTimer, &QTimer::timeout, this, &MainWindow::emitPriorityCards);
 
     reloadCatalog();
+    setCollectionEditing(false);
+    showMainMenu();
+}
+
+QString MainWindow::formatReleaseMonth(const QString &isoDate)
+{
+    const QDate date = QDate::fromString(isoDate.left(10), Qt::ISODate);
+    if (!date.isValid())
+        return QStringLiteral("—");
+    return date.toString(QStringLiteral("MM/yyyy"));
 }
 
 void MainWindow::showStatus(const QString &message)
@@ -85,86 +185,391 @@ void MainWindow::showStatus(const QString &message)
     statusBar()->showMessage(message);
 }
 
-void MainWindow::scheduleVisibleCards()
+void MainWindow::showMainMenu()
 {
-    m_visibleTimer->start();
+    if (!leaveDeckEditor())
+        return;
+    m_pages->setCurrentWidget(m_mainMenu);
+    updateNavigation();
 }
 
-void MainWindow::emitVisibleCards()
+void MainWindow::showCollection()
 {
-    const int rows = m_proxy->rowCount();
-    if (rows == 0)
+    m_pages->setCurrentWidget(m_collectionPage);
+    setCollectionEditing(false);
+}
+
+void MainWindow::showLibrary()
+{
+    m_pages->setCurrentWidget(m_collectionPage);
+    setCollectionEditing(true);
+}
+
+void MainWindow::setCollectionEditing(bool editing)
+{
+    using Ownership = vx::ui::CardFilterProxy::Ownership;
+
+    m_editingCollection = editing;
+    // Minha coleção: só as cartas que tenho, sem [-] [+].
+    // Biblioteca: todas as cartas, com [-] [+].
+    m_gridDelegate->setReadOnly(!editing);
+    m_rowDelegate->setReadOnly(!editing);
+    m_myCollectionTitle->setVisible(!editing);
+    m_editCollectionButton->setVisible(!editing);
+    m_myCollectionButton->setVisible(editing);
+    m_proxy->setOwnership(editing ? Ownership::All : Ownership::Owned);
+    updateSetVisibility();
+
+    m_view->scrollToTop();
+    m_view->viewport()->update();
+    updateCount();
+    updateNavigation();
+    schedulePriorityCards();
+}
+
+void MainWindow::updateSetVisibility()
+{
+    // Coleções em que o usuário tem ao menos uma carta
+    QSet<QString> owned;
+    if (!m_editingCollection) {
+        for (int row = 0; row < m_model->rowCount(); ++row) {
+            const QModelIndex index = m_model->index(row, 0);
+            if (index.data(vx::ui::CardListModel::QuantityRole).toInt() > 0)
+                owned.insert(index.data(vx::ui::CardListModel::SetKeyRole).toString());
+        }
+    }
+
+    // "Todas" (primeiro item) fica sempre à vista
+    for (int i = 1; i < m_setTree->topLevelItemCount(); ++i) {
+        QTreeWidgetItem *item = m_setTree->topLevelItem(i);
+        item->setHidden(!m_editingCollection && !owned.contains(item->data(0, kSetIdRole).toString()));
+    }
+
+    // Coleção aberta sumiu do menu: mostra "Todas"
+    QTreeWidgetItem *current = m_setTree->currentItem();
+    if ((!current || current->isHidden()) && m_setTree->topLevelItemCount() > 0) {
+        m_setTree->setCurrentItem(m_setTree->topLevelItem(0));
+        m_setTree->scrollToTop();
+    }
+}
+
+void MainWindow::showDeck()
+{
+    if (!leaveDeckEditor())
+        return;
+    m_deckListPage->reload();
+    m_pages->setCurrentWidget(m_deckListPage);
+    updateNavigation();
+}
+
+void MainWindow::openDeck(qint64 deckId, bool created)
+{
+    m_deckEditorPage->openDeck(deckId, created);
+    m_pages->setCurrentWidget(m_deckEditorPage);
+    updateNavigation();
+}
+
+bool MainWindow::leaveDeckEditor()
+{
+    if (m_deckEditorPage && m_pages->currentWidget() == m_deckEditorPage)
+        return m_deckEditorPage->confirmLeave();
+    return true;
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+    if (!leaveDeckEditor()) {
+        event->ignore();
+        return;
+    }
+    QMainWindow::closeEvent(event);
+}
+
+void MainWindow::showSources()
+{
+    if (!leaveDeckEditor())
+        return;
+    m_sourcesPage->refresh(); // números do momento
+    m_pages->setCurrentWidget(m_sourcesPage);
+    updateNavigation();
+}
+
+void MainWindow::updateNavigation()
+{
+    QWidget *current = m_pages->currentWidget();
+    m_navigationBar->setVisible(current != m_mainMenu);
+    m_countLabel->setVisible(current == m_collectionPage);
+}
+
+
+QWidget *MainWindow::createCollectionBar()
+{
+    auto *bar = new QWidget(this);
+    auto *grid = new QGridLayout(bar);
+    grid->setContentsMargins(8, 6, 8, 6);
+
+    // Minha coleção: título no centro e "Editar Coleção" à esquerda, que abre
+    // a biblioteca de cartas
+    m_myCollectionTitle = new QLabel(tr("Minha coleção"), bar);
+    QFont titleFont = m_myCollectionTitle->font();
+    titleFont.setPointSize(titleFont.pointSize() + 2);
+    titleFont.setBold(true);
+    m_myCollectionTitle->setFont(titleFont);
+    m_myCollectionTitle->setAlignment(Qt::AlignCenter);
+
+    auto *editButton = new QPushButton(tr("Editar Coleção"), bar);
+    editButton->setCursor(Qt::PointingHandCursor);
+    editButton->setToolTip(tr("Abrir a biblioteca de cartas para incluir ou remover cartas"));
+    connect(editButton, &QPushButton::clicked, this, &MainWindow::showLibrary);
+    m_editCollectionButton = editButton;
+
+    // Biblioteca: todas as cartas, sem filtro; "Minha coleção" à esquerda volta
+    auto *backButton = new QPushButton(tr("Minha coleção"), bar);
+    backButton->setCursor(Qt::PointingHandCursor);
+    backButton->setToolTip(tr("Voltar para as cartas da sua coleção"));
+    connect(backButton, &QPushButton::clicked, this, &MainWindow::showCollection);
+    m_myCollectionButton = backButton;
+
+    // Botão à esquerda, título no centro, visualização à direita. As colunas
+    // das pontas têm a mesma largura mínima para o centro ficar centralizado.
+    QWidget *viewToggle = createViewToggle(bar);
+    grid->addWidget(editButton, 0, 0, Qt::AlignLeft);
+    grid->addWidget(backButton, 0, 0, Qt::AlignLeft);
+    grid->addWidget(m_myCollectionTitle, 0, 1);
+    grid->addWidget(viewToggle, 0, 2, Qt::AlignRight);
+    grid->setColumnStretch(0, 1);
+    grid->setColumnStretch(2, 1);
+    const int sideWidth = qMax(viewToggle->sizeHint().width(),
+                               qMax(editButton->sizeHint().width(), backButton->sizeHint().width()));
+    grid->setColumnMinimumWidth(0, sideWidth);
+    grid->setColumnMinimumWidth(2, sideWidth);
+    return bar;
+}
+
+QWidget *MainWindow::createViewToggle(QWidget *parent)
+{
+    auto *toggle = new QWidget(parent);
+    auto *layout = new QHBoxLayout(toggle);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(2);
+
+    m_viewButtons = new QButtonGroup(toggle);
+    m_viewButtons->setExclusive(true);
+    const QList<std::tuple<QString, CardViewMode, QIcon>> options = {
+        {tr("Miniaturas"), CardViewMode::Thumbnails, viewModeIcon(CardViewMode::Thumbnails)},
+        {tr("Lista"), CardViewMode::List, viewModeIcon(CardViewMode::List)}};
+    for (const auto &[label, mode, icon] : options) {
+        auto *button = new QToolButton(toggle);
+        button->setText(label);
+        button->setToolTip(tr("Ver as cartas em %1").arg(label.toLower()));
+        button->setIcon(icon);
+        button->setCheckable(true);
+        button->setChecked(mode == CardViewMode::Thumbnails);
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        m_viewButtons->addButton(button, static_cast<int>(mode));
+        layout->addWidget(button);
+    }
+    connect(m_viewButtons, &QButtonGroup::idClicked, this,
+            [this](int id) { setCardViewMode(static_cast<CardViewMode>(id)); });
+    return toggle;
+}
+
+QIcon MainWindow::viewModeIcon(CardViewMode mode) const
+{
+    // Desenhado na cor do texto: 4 cartas (miniaturas) ou 3 linhas (lista)
+    QPixmap pixmap(32, 32);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(palette().buttonText());
+    if (mode == CardViewMode::Thumbnails) {
+        for (int row = 0; row < 2; ++row)
+            for (int col = 0; col < 2; ++col)
+                painter.drawRoundedRect(QRectF(5 + col * 12, 3 + row * 14, 10, 12), 2, 2);
+    } else {
+        for (int row = 0; row < 3; ++row) {
+            painter.drawRoundedRect(QRectF(4, 6 + row * 8, 4, 4), 1, 1);
+            painter.drawRoundedRect(QRectF(11, 6 + row * 8, 17, 4), 1, 1);
+        }
+    }
+    return QIcon(pixmap);
+}
+
+void MainWindow::setCardViewMode(CardViewMode mode)
+{
+    // Mantém a carta atual à vista ao trocar
+    const QModelIndex current = m_view->currentIndex();
+    // setViewMode muda movimento, fluxo e quebra de linha; por isso eles vêm
+    // depois. No IconMode o movimento padrão é Free, que guarda a posição de
+    // cada célula e não reorganiza a grade quando a largura muda.
+    if (mode == CardViewMode::Thumbnails) {
+        // Células de tamanho fixo que se reorganizam com a largura
+        m_view->setItemDelegate(m_gridDelegate);
+        m_view->setViewMode(QListView::IconMode);
+        m_view->setMovement(QListView::Static);
+        m_view->setFlow(QListView::LeftToRight);
+        m_view->setWrapping(true);
+        m_view->setSpacing(0);
+        m_view->setUniformItemSizes(true);
+        m_view->setGridSize(vx::ui::CardDelegate::cellSize() + QSize(12, 12));
+        m_view->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    } else {
+        // Uma linha por carta, da largura da lista (o tamanho muda com a
+        // largura, por isso sem uniformItemSizes)
+        m_view->setItemDelegate(m_rowDelegate);
+        m_view->setViewMode(QListView::ListMode);
+        m_view->setMovement(QListView::Static);
+        m_view->setFlow(QListView::TopToBottom);
+        m_view->setWrapping(false);
+        m_view->setSpacing(0);
+        m_view->setUniformItemSizes(false);
+        m_view->setGridSize(QSize());
+    }
+    m_rowHeader->setVisible(mode == CardViewMode::List);
+    if (m_viewButtons)
+        if (QAbstractButton *button = m_viewButtons->button(static_cast<int>(mode)))
+            button->setChecked(true);
+    m_view->doItemsLayout();
+    if (current.isValid())
+        m_view->scrollTo(current, QAbstractItemView::PositionAtCenter);
+}
+
+void MainWindow::saveQuantity(const QString &cardId, int variant, int quantity)
+{
+    if (!m_collection->setQuantity(cardId, variant, quantity))
+        showStatus(tr("Não foi possível salvar a quantidade: %1").arg(m_collection->lastError()));
+}
+
+void MainWindow::schedulePriorityCards()
+{
+    m_priorityTimer->start();
+}
+
+void MainWindow::emitPriorityCards()
+{
+    // Só a Coleção mostra cartas; fora dela não há o que priorizar
+    if (m_pages->currentWidget() != m_collectionPage)
         return;
 
-    // Primeira e última célula na tela; inclui mais uma tela à frente
-    const QRect area = m_view->viewport()->rect();
-    const QModelIndex first = m_view->indexAt(area.topLeft() + QPoint(8, 8));
-    QModelIndex last = m_view->indexAt(area.bottomRight() - QPoint(8, 8));
-    const int firstRow = first.isValid() ? first.row() : 0;
-    int lastRow = last.isValid() ? last.row() : qMin(rows - 1, firstRow + 60);
-    lastRow = qMin(rows - 1, lastRow + (lastRow - firstRow + 1));
-
+    // Em "Todas" a lista é enorme: prioriza só o começo dela
+    constexpr int kMaxPriorityCards = 1000; // maior coleção tem ~430
     QStringList ids;
-    for (int row = firstRow; row <= lastRow; ++row)
-        ids << m_proxy->index(row, 0).data(vx::ui::CardListModel::CardIdRole).toString();
-    emit visibleCardsChanged(ids);
+    QSet<QString> seen;
+    for (int row = 0; row < m_proxy->rowCount() && ids.size() < kMaxPriorityCards; ++row) {
+        const QString id = m_proxy->index(row, 0).data(vx::ui::CardListModel::CardIdRole).toString();
+        if (!seen.contains(id)) {
+            seen.insert(id);
+            ids << id;
+        }
+    }
+    if (!ids.isEmpty())
+        emit priorityCardsChanged(ids);
 }
 
 void MainWindow::reloadCatalog()
 {
     m_model->setEntries(m_repository->loadCatalog());
-    rebuildSetFilter();
+    rebuildSetTree();
+    updateSetVisibility();
     updateCount();
+    schedulePriorityCards();
 }
 
-void MainWindow::rebuildSetFilter()
+void MainWindow::rebuildSetTree()
 {
-    const QString previous = m_setFilter->currentData().toString();
+    const QString previous = m_proxy->setId();
 
-    QSignalBlocker blocker(m_setFilter);
-    m_setFilter->clear();
-    m_setFilter->addItem(tr("Todas as coleções"), QString());
+    QSignalBlocker blocker(m_setTree);
+    m_setTree->clear();
 
-    // Coleções com cartas, já agrupadas por série e na ordem de lançamento
-    auto *items = qobject_cast<QStandardItemModel *>(m_setFilter->model());
-    QString currentGroup;
+    // "Todas" no topo: as cartas de todas as coleções, na ordem da lista
+    auto *all = new QTreeWidgetItem(m_setTree, {tr("Todas")});
+    all->setData(0, kSetIdRole, vx::ui::CardFilterProxy::kAllSets);
+    applySetIcon(all);
+    all->setToolTip(0, tr("Cartas de todas as coleções, da mais recente para a mais antiga"));
+    QFont allFont = all->font(0);
+    allFont.setBold(true);
+    all->setFont(0, allFont);
+
+    // Lista única de coleções com cartas, da mais recente para a mais antiga
+    QTreeWidgetItem *toSelect = previous == vx::ui::CardFilterProxy::kAllSets ? all : nullptr;
+    QStringList setOrder;
     for (const vx::domain::CardSet &set : m_repository->loadDisplaySets()) {
-        const QString key = set.id;
-
-        // Cabeçalho não selecionável por série
-        const QString group = set.serieName.isEmpty() ? tr("Outras") : set.serieName;
-        if (group != currentGroup) {
-            currentGroup = group;
-            m_setFilter->addItem(group);
-            if (items) {
-                QStandardItem *header = items->item(items->rowCount() - 1);
-                header->setFlags(header->flags() & ~(Qt::ItemIsSelectable | Qt::ItemIsEnabled));
-                QFont font = header->font();
-                font.setBold(true);
-                header->setFont(font);
-            }
-        }
-        m_setFilter->addItem(QStringLiteral("    ") + set.name, key);
+        setOrder << set.id;
+        auto *item = new QTreeWidgetItem(m_setTree, {set.name, formatReleaseMonth(set.releaseDate)});
+        item->setData(0, kSetIdRole, set.id);
+        item->setData(0, kSetSymbolRole, set.symbolUrl);
+        applySetIcon(item);
+        item->setToolTip(0, set.serieName.isEmpty() ? set.name : set.name + u"\n" + set.serieName);
+        item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
+        if (set.id == previous)
+            toSelect = item;
     }
 
-    const int index = m_setFilter->findData(previous);
-    m_setFilter->setCurrentIndex(index >= 0 ? index : 0);
-    applySetFilter();
+    m_proxy->setSetOrder(setOrder);
+
+    // Mantém a coleção aberta; na primeira vez, a mais recente (logo abaixo de "Todas")
+    if (!toSelect)
+        toSelect = m_setTree->topLevelItem(m_setTree->topLevelItemCount() > 1 ? 1 : 0);
+
+    if (toSelect) {
+        m_setTree->setCurrentItem(toSelect);
+        m_setTree->scrollToItem(toSelect);
+    }
+    blocker.unblock();
+    selectSet(toSelect);
 }
 
-void MainWindow::applySetFilter()
+void MainWindow::applySetIcon(QTreeWidgetItem *item)
 {
-    const QString key = m_setFilter->currentData().toString();
-    if (key.isEmpty())
-        m_proxy->setFilterRegularExpression(QRegularExpression());
-    else
-        m_proxy->setFilterRegularExpression(
-            QRegularExpression(QRegularExpression::anchoredPattern(QRegularExpression::escape(key))));
-    m_view->scrollToTop();
+    // Coleção sem símbolo (ou ainda baixando): espaço vazio, para os nomes
+    // ficarem alinhados
+    QPixmap icon(kSetIconSize, kSetIconSize);
+    icon.fill(Qt::transparent);
+    const QString symbolUrl = item->data(0, kSetSymbolRole).toString();
+    const QPixmap symbol = symbolUrl.isEmpty() ? QPixmap() : m_images->setSymbol(symbolUrl);
+    if (!symbol.isNull()) {
+        const QPixmap scaled = symbol.scaled(icon.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        QPainter painter(&icon);
+        painter.drawPixmap((icon.width() - scaled.width()) / 2, (icon.height() - scaled.height()) / 2, scaled);
+    }
+    item->setIcon(0, QIcon(icon));
+}
+
+void MainWindow::refreshSetIcons(const QString &symbolUrl)
+{
+    for (int i = 0; i < m_setTree->topLevelItemCount(); ++i) {
+        QTreeWidgetItem *item = m_setTree->topLevelItem(i);
+        if (item->data(0, kSetSymbolRole).toString() == symbolUrl)
+            applySetIcon(item);
+    }
+}
+
+void MainWindow::selectSet(QTreeWidgetItem *item)
+{
+    if (!item)
+        return;
+    const QString setId = item->data(0, kSetIdRole).toString();
+    if (setId.isEmpty())
+        return;
+    applySetFilter(setId);
+}
+
+void MainWindow::applySetFilter(const QString &setId)
+{
+    const bool changed = setId != m_proxy->setId();
+    m_proxy->setSetId(setId);
+    if (changed)
+        m_view->scrollToTop();
     updateCount();
+    schedulePriorityCards();
 }
 
 void MainWindow::updateCount()
 {
-    m_countLabel->setText(tr("%1 de %2 cartas").arg(m_proxy->rowCount()).arg(m_model->rowCount()));
+    QSet<QString> cards;
+    for (int row = 0; row < m_proxy->rowCount(); ++row)
+        cards.insert(m_proxy->index(row, 0).data(vx::ui::CardListModel::CardIdRole).toString());
+    m_countLabel->setText(tr("%1 cartas, %2 versões").arg(cards.size()).arg(m_proxy->rowCount()));
 }

@@ -3,10 +3,26 @@
 add_library(vx_ui STATIC
     card_delegate.h
     card_delegate.cpp
+    card_paint.h
+    card_paint.cpp
+    card_row_delegate.h
+    card_row_delegate.cpp
+    card_filter_proxy.h
+    card_filter_proxy.cpp
     card_list_model.h
     card_list_model.cpp
+    deck_card_proxy.h
+    deck_card_proxy.cpp
+    deck_contents.h
+    deck_contents.cpp
+    deck_tile_delegate.h
+    deck_tile_delegate.cpp
     image_cache.h
     image_cache.cpp
+    rarity_symbol.h
+    rarity_symbol.cpp
+    type_icon.h
+    type_icon.cpp
 )
 target_include_directories(vx_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(vx_ui PUBLIC vx_domain vx_services Qt6::Widgets)

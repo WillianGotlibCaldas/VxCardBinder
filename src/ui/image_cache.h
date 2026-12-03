@@ -24,11 +24,16 @@ public:
 
     // `baseUrl` é a URL da carta sem qualidade/extensão (formato TCGdex).
     QPixmap pixmap(const QString &baseUrl, State *state = nullptr);
+    // Símbolo da coleção (`CardSet::symbolUrl`), para a lista de coleções.
+    QPixmap setSymbol(const QString &symbolUrl, State *state = nullptr);
 
 signals:
     void imageReady(const QString &baseUrl);
+    void setSymbolReady(const QString &symbolUrl);
 
 private:
+    QPixmap load(const QString &baseUrl, const QString &quality, State *state);
+
     services::ImageLibrary *m_library;
     QCache<QString, QPixmap> m_memory;
 };

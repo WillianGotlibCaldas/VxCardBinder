@@ -7,8 +7,23 @@ function(vx_add_test name)
     add_test(NAME ${name} COMMAND ${name})
 endfunction()
 
+vx_add_test(tst_crash_log foundation/tst_crash_log.cpp)
+target_link_libraries(tst_crash_log PRIVATE vx_foundation)
+
 vx_add_test(tst_catalog_repository storage/tst_catalog_repository.cpp)
 target_link_libraries(tst_catalog_repository PRIVATE vx_storage)
+
+# Decks: regras do domínio, estado do editor e repositório
+vx_add_test(tst_deck_repository storage/tst_deck_repository.cpp)
+target_link_libraries(tst_deck_repository PRIVATE vx_storage vx_ui)
+
+# Telas de Decks (lista + editor), compiladas direto das fontes do app
+vx_add_test(tst_deck_pages app/tst_deck_pages.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/deck_list_page.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/deck_editor_page.cpp)
+target_include_directories(tst_deck_pages PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_deck_pages PRIVATE vx_storage vx_services vx_ui Qt6::Widgets Qt6::Network)
+set_tests_properties(tst_deck_pages PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 vx_add_test(tst_tcgdex_parser catalog_sources/tst_tcgdex_parser.cpp)
 target_link_libraries(tst_tcgdex_parser PRIVATE vx_catalog_sources)
@@ -16,8 +31,16 @@ target_link_libraries(tst_tcgdex_parser PRIVATE vx_catalog_sources)
 vx_add_test(tst_pocket_database_parser catalog_sources/tst_pocket_database_parser.cpp)
 target_link_libraries(tst_pocket_database_parser PRIVATE vx_catalog_sources)
 
+vx_add_test(tst_pokemon_tcg_data catalog_sources/tst_pokemon_tcg_data.cpp)
+target_link_libraries(tst_pokemon_tcg_data PRIVATE vx_catalog_sources)
+
 vx_add_test(tst_image_library services/tst_image_library.cpp)
 target_link_libraries(tst_image_library PRIVATE vx_services)
 
 vx_add_test(tst_card_list_model ui/tst_card_list_model.cpp)
 target_link_libraries(tst_card_list_model PRIVATE vx_ui)
+
+# Desenha widgets: roda sem janela visível
+vx_add_test(tst_card_row_delegate ui/tst_card_row_delegate.cpp)
+target_link_libraries(tst_card_row_delegate PRIVATE vx_ui)
+set_tests_properties(tst_card_row_delegate PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

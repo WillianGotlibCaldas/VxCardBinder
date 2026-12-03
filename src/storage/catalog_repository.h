@@ -2,6 +2,7 @@
 
 #include "domain/catalog.h"
 
+#include <QDateTime>
 #include <QSqlDatabase>
 #include <QStringList>
 
@@ -46,6 +47,50 @@ public:
                             const QString &key, const QByteArray &json);
     QByteArray sourceDocument(const QString &source, const QString &language, const QString &endpoint,
                               const QString &key) const;
+    // Data da busca do documento (UTC); inválida se não houver
+    QDateTime sourceDocumentFetchedAt(const QString &source, const QString &language, const QString &endpoint,
+                                      const QString &key) const;
+
+    // Imagens de fontes fora do catálogo (ex.: pokemontcg.io), usadas só
+    // quando nenhum idioma tem imagem da carta
+    struct ExtraCardImage
+    {
+        QString cardId;
+        QString imageUrl;
+        QString sourceCardId;
+    };
+    bool saveExtraCardImages(const QString &source, const QList<ExtraCardImage> &images);
+
+    // Símbolo de coleção de fontes fora do catálogo, usado só quando nenhum
+    // idioma tem um símbolo que possa ser baixado
+    struct ExtraSetImage
+    {
+        QString setId;
+        QString symbolUrl;
+        QString sourceSetId;
+    };
+    bool saveExtraSetImages(const QString &source, const QList<ExtraSetImage> &images);
+    // Coleções com cartas e sem símbolo utilizável em nenhum idioma nem em
+    // outra fonte. Só id, nome, série e data vêm preenchidos, do
+    // `nameLanguage` quando houver.
+    QList<domain::CardSet> setsWithoutSymbol(const QString &nameLanguage) const;
+
+    // Resumo do que cada fonte trouxe, para a tela "Fontes de dados".
+    // Datas no formato do banco ("aaaa-mm-dd hh:mm:ss", UTC).
+    struct SourceStatistics
+    {
+        QHash<QString, int> cardsByLanguage;
+        QHash<QString, int> setsByLanguage;
+        QHash<QString, QString> lastFetchByLanguage;   // cartas e coleções
+        QHash<QString, int> extraImagesBySource;       // extra_card_images
+        QHash<QString, QString> lastDocumentBySource;  // source_documents
+    };
+    SourceStatistics sourceStatistics() const;
+    // Cartas sem imagem em nenhum idioma nem em outra fonte
+    int countCardsWithoutAnyImage() const;
+    // Cartas da coleção sem imagem em nenhum idioma nem em outra fonte. Só id,
+    // localId e nome vêm preenchidos, do `nameLanguage` quando houver.
+    QList<domain::Card> cardsWithoutImage(const QString &setId, const QString &nameLanguage) const;
 
     // Cartas dos idiomas dados ainda sem detalhe completo, ou com detalhe mais
     // velho que `staleDays` (regra R3). Só language e id vêm preenchidos.
@@ -64,15 +109,21 @@ public:
     void setLanguagePriority(QStringList languages) { m_languagePriority = std::move(languages); }
     QStringList languagePriority() const { return m_languagePriority; }
 
+    // Idiomas cujas cartas só existem na versão básica (ex.: base do TCG
+    // Pocket, jogo digital). Vale quando nenhum idioma informa as variantes.
+    void setNormalOnlyLanguages(QStringList languages) { m_normalOnlyLanguages = std::move(languages); }
+    QStringList normalOnlyLanguages() const { return m_normalOnlyLanguages; }
+
     // Todas as coleções, como vieram de cada idioma.
     QList<domain::CardSet> loadSets() const;
 
     // Uma coleção por id, com os dados do idioma preferido; só as que têm
-    // cartas. Ordenadas por série e data de lançamento.
+    // cartas. Da mais recente para a mais antiga, sem agrupar por série.
     QList<domain::CardSet> loadDisplaySets() const;
 
     // Uma carta por id, na versão do idioma preferido. Imagem ausente é
-    // completada com a do próximo idioma que a tenha.
+    // completada com a do próximo idioma que a tenha. As variantes (B/F/RF)
+    // vêm do idioma preferido que as informe.
     QList<domain::CatalogEntry> loadCatalog() const;
 
     QString lastError() const { return m_lastError; }
@@ -85,6 +136,7 @@ private:
 
     QSqlDatabase m_db;
     QStringList m_languagePriority;
+    QStringList m_normalOnlyLanguages;
     mutable QString m_lastError;
 };
 

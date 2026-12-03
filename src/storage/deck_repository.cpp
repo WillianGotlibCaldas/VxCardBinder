@@ -1,0 +1,330 @@
+#include "storage/deck_repository.h"
+
+#include "domain/catalog.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSqlError>
+#include <QSqlQuery>
+#include <QVariant>
+
+namespace vx::storage {
+
+namespace {
+
+// "sv01-001#2" -> ("sv01-001", 2)
+bool splitOwnedKey(const QString &key, QString *cardId, int *variant)
+{
+    const qsizetype hash = key.lastIndexOf(u'#');
+    if (hash <= 0)
+        return false;
+    bool ok = false;
+    *variant = key.mid(hash + 1).toInt(&ok);
+    *cardId = key.left(hash);
+    return ok;
+}
+
+} // namespace
+
+DeckRepository::DeckRepository(QSqlDatabase db)
+    : m_db(std::move(db))
+{
+}
+
+QList<domain::DeckSummary> DeckRepository::listDecks() const
+{
+    QList<domain::DeckSummary> decks;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    if (!query.exec(QStringLiteral(
+            "SELECT d.id, d.name, d.cover_card_id, d.updated_at,"
+            "       COALESCE((SELECT SUM(c.quantity) FROM deck_cards c WHERE c.deck_id = d.id), 0),"
+            "       d.favorite, d.format, d.color1, d.color2"
+            " FROM decks d ORDER BY d.favorite DESC, d.updated_at DESC, d.id DESC"))) {
+        m_lastError = query.lastError().text();
+        return decks;
+    }
+    while (query.next()) {
+        domain::DeckSummary deck;
+        deck.id = query.value(0).toLongLong();
+        deck.name = query.value(1).toString();
+        deck.coverCardId = query.value(2).toString();
+        deck.updatedAt = query.value(3).toString();
+        deck.cardCount = query.value(4).toInt();
+        deck.favorite = query.value(5).toBool();
+        deck.format = domain::deckFormatFromKey(query.value(6).toString());
+        for (int column : {7, 8}) {
+            domain::ElementType color;
+            if (domain::elementFromKey(query.value(column).toString(), &color) && !deck.colors.contains(color))
+                deck.colors << color;
+        }
+        decks << deck;
+    }
+    return decks;
+}
+
+bool DeckRepository::setFormat(qint64 deckId, domain::DeckFormat format)
+{
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral("UPDATE decks SET format = :format, updated_at = datetime('now') WHERE id = :id"));
+    query.bindValue(QStringLiteral(":format"), domain::deckFormatKey(format));
+    query.bindValue(QStringLiteral(":id"), deckId);
+    if (!query.exec()) {
+        m_lastError = query.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+bool DeckRepository::setColors(qint64 deckId, const QList<domain::ElementType> &colors)
+{
+    auto keyAt = [&colors](int i) {
+        return i < colors.size() && i < domain::kMaxDeckColors ? QVariant(domain::elementKey(colors.at(i)))
+                                                               : QVariant();
+    };
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral("UPDATE decks SET color1 = :color1, color2 = :color2 WHERE id = :id"));
+    query.bindValue(QStringLiteral(":color1"), keyAt(0));
+    query.bindValue(QStringLiteral(":color2"), keyAt(1));
+    query.bindValue(QStringLiteral(":id"), deckId);
+    if (!query.exec()) {
+        m_lastError = query.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+bool DeckRepository::setFavorite(qint64 deckId, bool favorite)
+{
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral("UPDATE decks SET favorite = :favorite WHERE id = :id"));
+    query.bindValue(QStringLiteral(":favorite"), favorite ? 1 : 0);
+    query.bindValue(QStringLiteral(":id"), deckId);
+    if (!query.exec()) {
+        m_lastError = query.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+qint64 DeckRepository::duplicateDeck(qint64 deckId, const QString &name)
+{
+    if (!m_db.transaction()) {
+        m_lastError = m_db.lastError().text();
+        return 0;
+    }
+    auto fail = [this](const QSqlQuery &query) {
+        m_lastError = query.lastError().text();
+        m_db.rollback();
+        return qint64(0);
+    };
+
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral(
+        "INSERT INTO decks (name, cover_card_id, format, color1, color2)"
+        " SELECT :name, cover_card_id, format, color1, color2 FROM decks WHERE id = :id"));
+    query.bindValue(QStringLiteral(":name"), name);
+    query.bindValue(QStringLiteral(":id"), deckId);
+    if (!query.exec())
+        return fail(query);
+    if (query.numRowsAffected() != 1) {
+        m_lastError = QStringLiteral("deck %1 não existe").arg(deckId);
+        m_db.rollback();
+        return 0;
+    }
+    const qint64 copyId = query.lastInsertId().toLongLong();
+
+    query.prepare(QStringLiteral(
+        "INSERT INTO deck_cards (deck_id, card_id, variant, quantity, position)"
+        " SELECT :copy, card_id, variant, quantity, position FROM deck_cards WHERE deck_id = :id"));
+    query.bindValue(QStringLiteral(":copy"), copyId);
+    query.bindValue(QStringLiteral(":id"), deckId);
+    if (!query.exec())
+        return fail(query);
+
+    if (!m_db.commit()) {
+        m_lastError = m_db.lastError().text();
+        return 0;
+    }
+    return copyId;
+}
+
+qint64 DeckRepository::createDeck(const QString &name)
+{
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral("INSERT INTO decks (name) VALUES (:name)"));
+    query.bindValue(QStringLiteral(":name"), name);
+    if (!query.exec()) {
+        m_lastError = query.lastError().text();
+        return 0;
+    }
+    return query.lastInsertId().toLongLong();
+}
+
+bool DeckRepository::renameDeck(qint64 deckId, const QString &name)
+{
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral("UPDATE decks SET name = :name, updated_at = datetime('now') WHERE id = :id"));
+    query.bindValue(QStringLiteral(":name"), name);
+    query.bindValue(QStringLiteral(":id"), deckId);
+    if (!query.exec()) {
+        m_lastError = query.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+bool DeckRepository::deleteDeck(qint64 deckId)
+{
+    if (!m_db.transaction()) {
+        m_lastError = m_db.lastError().text();
+        return false;
+    }
+    QSqlQuery query(m_db);
+    // Apaga as cartas mesmo se as chaves estrangeiras estiverem desligadas
+    for (const QString &sql : {QStringLiteral("DELETE FROM deck_cards WHERE deck_id = :id"),
+                               QStringLiteral("DELETE FROM decks WHERE id = :id")}) {
+        query.prepare(sql);
+        query.bindValue(QStringLiteral(":id"), deckId);
+        if (!query.exec()) {
+            m_lastError = query.lastError().text();
+            m_db.rollback();
+            return false;
+        }
+    }
+    return m_db.commit();
+}
+
+domain::DeckQuantities DeckRepository::loadCards(qint64 deckId, QStringList *order) const
+{
+    domain::DeckQuantities cards;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    query.prepare(QStringLiteral(
+        "SELECT card_id, variant, quantity FROM deck_cards WHERE deck_id = :id ORDER BY position, card_id"));
+    query.bindValue(QStringLiteral(":id"), deckId);
+    if (!query.exec()) {
+        m_lastError = query.lastError().text();
+        return cards;
+    }
+    while (query.next()) {
+        const QString key = domain::ownedKey(query.value(0).toString(), query.value(1).toInt());
+        cards.insert(key, query.value(2).toInt());
+        if (order)
+            order->append(key);
+    }
+    return cards;
+}
+
+bool DeckRepository::saveCards(qint64 deckId, const domain::DeckQuantities &cards, const QStringList &order)
+{
+    if (!m_db.transaction()) {
+        m_lastError = m_db.lastError().text();
+        return false;
+    }
+    auto fail = [this](const QSqlQuery &query) {
+        m_lastError = query.lastError().text();
+        m_db.rollback();
+        return false;
+    };
+
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral("DELETE FROM deck_cards WHERE deck_id = :id"));
+    query.bindValue(QStringLiteral(":id"), deckId);
+    if (!query.exec())
+        return fail(query);
+
+    // Cartas fora de `order` vão para o fim, na ordem do hash
+    QStringList keys;
+    for (const QString &key : order) {
+        if (cards.value(key) > 0 && !keys.contains(key))
+            keys << key;
+    }
+    for (auto it = cards.cbegin(); it != cards.cend(); ++it) {
+        if (it.value() > 0 && !keys.contains(it.key()))
+            keys << it.key();
+    }
+
+    query.prepare(QStringLiteral(
+        "INSERT INTO deck_cards (deck_id, card_id, variant, quantity, position)"
+        " VALUES (:deck, :card, :variant, :quantity, :position)"));
+    QString cover;
+    for (int position = 0; position < keys.size(); ++position) {
+        QString cardId;
+        int variant = 0;
+        if (!splitOwnedKey(keys.at(position), &cardId, &variant))
+            continue;
+        if (cover.isEmpty())
+            cover = cardId;
+        query.bindValue(QStringLiteral(":deck"), deckId);
+        query.bindValue(QStringLiteral(":card"), cardId);
+        query.bindValue(QStringLiteral(":variant"), variant);
+        query.bindValue(QStringLiteral(":quantity"), cards.value(keys.at(position)));
+        query.bindValue(QStringLiteral(":position"), position);
+        if (!query.exec())
+            return fail(query);
+    }
+
+    query.prepare(QStringLiteral(
+        "UPDATE decks SET cover_card_id = :cover, updated_at = datetime('now') WHERE id = :id"));
+    query.bindValue(QStringLiteral(":cover"), cover.isEmpty() ? QVariant() : QVariant(cover));
+    query.bindValue(QStringLiteral(":id"), deckId);
+    if (!query.exec())
+        return fail(query);
+
+    if (!m_db.commit()) {
+        m_lastError = m_db.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+domain::DeckCardTypes DeckRepository::loadCardTypes() const
+{
+    domain::DeckCardTypes types;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    // Um só json_extract com vários caminhos devolve um array JSON:
+    // [stage, trainerType, energyType, legal.standard, legal.expanded, types]
+    if (!query.exec(QStringLiteral(
+            "SELECT id, category, rarity,"
+            "       CASE WHEN json_valid(source_json)"
+            "            THEN json_extract(source_json, '$.stage', '$.trainerType', '$.energyType',"
+            "                              '$.legal.standard', '$.legal.expanded', '$.types') END,"
+            "       name"
+            " FROM cards WHERE category IS NOT NULL AND category <> ''"))) {
+        m_lastError = query.lastError().text();
+        return types;
+    }
+    auto legal = [](const QJsonValue &value) {
+        if (value.isBool())
+            return value.toBool() ? 1 : 0;
+        if (value.isDouble())
+            return value.toInt() != 0 ? 1 : 0;
+        return -1;
+    };
+    while (query.next()) {
+        domain::DeckCardFields fields;
+        fields.category = query.value(1).toString();
+        fields.rarity = query.value(2).toString();
+        const QJsonArray extra = QJsonDocument::fromJson(query.value(3).toString().toUtf8()).array();
+        fields.stage = extra.at(0).toString();
+        fields.trainerType = extra.at(1).toString();
+        fields.energyType = extra.at(2).toString();
+        fields.legalStandard = legal(extra.at(3));
+        fields.legalExpanded = legal(extra.at(4));
+        for (const QJsonValue &element : extra.at(5).toArray())
+            fields.types.append(element.toString());
+        fields.name = query.value(4).toString();
+        const domain::DeckCardType type = domain::classifyDeckCard(fields);
+
+        auto it = types.find(query.value(0).toString());
+        if (it == types.end())
+            types.insert(query.value(0).toString(), type);
+        else
+            domain::mergeDeckCardType(*it, type); // outro idioma da mesma carta
+    }
+    return types;
+}
+
+} // namespace vx::storage
