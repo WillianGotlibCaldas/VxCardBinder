@@ -152,10 +152,29 @@ reiniciar; a última escolha fica em `QSettings` (`library/current`).
 | `app/LibrarySwitcher` | Troca de biblioteca; a anterior só fecha depois que a nova abre |
 | `app/GameServices` | Módulo do jogo: fontes, regras de idioma, sequência de atualização |
 | `app/pokemon_services.cpp` | Módulo Pokémon (TCGdex, base do Pocket, pokemontcg.io) |
+| `app/magic_services.cpp` | Módulo Magic (Scryfall, MTGJSON) |
+| `app/SourcesPage` + `SourcesDescription` | "Fontes de dados": cada módulo descreve as suas fontes |
+| `domain::Game`, `DeckRules` (`domain/deck.h`) | Regras de deck, formatos, cores e grupos de carta por jogo |
 
 Jogo sem módulo próprio abre com catálogo vazio e sem "Fontes de dados".
 Para um jogo novo: incluir em `libraries()`, escrever o módulo e ligá-lo em
-`createGameServices`.
+`createGameServices`; se tiver regras de deck próprias, um valor em
+`domain::Game` com formatos (`gameFormats`), regras (`deckRules`), cores
+(`gameElements`) e grupos (`DeckCardProxy::kindFilters`).
+
+Decks de Magic:
+
+| Formato | Cartas | Cópias por nome |
+|---|---|---|
+| Padrão, Pioneer, Modern, Legacy, Vintage, Pauper | 60 ou mais | 4 |
+| Commander | exatamente 100 | 1 |
+| Livre | 60 ou mais | 4 |
+
+Terrenos básicos e cartas com "A deck can have any number of cards named"
+não têm limite de cópias. A legalidade vem de `legalities` da Scryfall
+("restricted" conta como permitida). Grupos pelo tipo principal da frente:
+criatura, planeswalker, batalha, terreno, mágica instantânea, feitiço,
+artefato, encantamento.
 
 Instalações anteriores (tudo na raiz, só Pokémon) são migradas na primeira
 execução: `collection.db`, `library\` e `downloads\` vão para a pasta `pokemon\`,

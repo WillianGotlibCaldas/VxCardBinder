@@ -5,7 +5,7 @@ guardados. Toda mudança no catálogo deve respeitar estas regras.
 
 | Regra | Assunto | Situação |
 |---|---|---|
-| R1 | Português primeiro, inglês como reserva | Implementada |
+| R1 | Português primeiro, inglês como reserva | Implementada (Pokémon e Magic) |
 | R2 | Tudo o que a fonte devolve fica no banco | Implementada (migração 004) |
 | R3 | Coleta aos poucos, gravando conforme chega | Implementada (`CardDetailCollector`, `ImageLibrary`) |
 | R4 | Biblioteca de imagens | Implementada para `low`, logos e símbolos; `high` aguarda a tela da carta aberta |
@@ -66,6 +66,35 @@ Onde fica no código:
 - Reservas finais de imagem: `services/PokemonTcgImageService` e
   `services/PocketImagePackService`.
 
+### R1 na biblioteca Magic
+
+Definida em 2026-12-03. Cada jogo tem banco próprio, então os códigos de
+idioma não se misturam com os do Pokémon.
+
+| Prioridade | Código | Fonte | Conteúdo |
+|---|---|---|---|
+| 1 | `pt` | [Scryfall](https://scryfall.com/docs/api) | Impressões em português, com imagens |
+| 2 | `pt-mtgjson` | [MTGJSON](https://mtgjson.com) (MIT) | Nomes e tipos em português que a Scryfall não tem; nomes das coleções em português; sem imagens |
+| 3 | `en` | Scryfall | Impressão padrão de todas as coleções físicas (normalmente em inglês) |
+
+- **Id da carta**: `<coleção>-<número>` (`dmu-21`), igual nas três fontes.
+- **Coleções**: só as físicas colecionáveis (sem digitais, fichas,
+  memorabilia, minigames, Alchemy e Vanguard).
+- **Ordem da atualização** (`services/MagicCatalogSync`): lista de coleções;
+  varredura de todas as impressões em português (no máximo a cada 30 dias);
+  impressão padrão das coleções novas ou alteradas. Coleção nova que surge
+  entre varreduras busca o português dela na hora.
+- **MTGJSON** (`services/MtgjsonImportService`): depois da Scryfall, só nas
+  coleções impressas em português em que a Scryfall tem menos cartas em
+  português que na impressão padrão. Cada arquivo de coleção é baixado uma
+  vez (marca em `source_documents`).
+- **Limite da Scryfall**: um pedido por vez, 110 ms entre pedidos e 550 ms
+  entre buscas, com `User-Agent` e `Accept`; resposta 429/503 espera e tenta
+  de novo. Imagens vêm de `cards.scryfall.io`, que não tem limite.
+- **Imagens**: JPG da Scryfall, `normal` como `low` e `large` como `high`,
+  em `scryfall\front\<a>\<b>\<uuid>\` na biblioteca do jogo. Carta do
+  MTGJSON usa a imagem do próximo idioma que tenha (inglês).
+
 ## R2. Tudo o que a fonte devolve fica no banco
 
 Definida em 2026-11-27.
@@ -90,6 +119,12 @@ Definida em 2026-11-27.
    (fonte, idioma, endpoint, chave, JSON, data).
 5. **Preço é foto do dia**: preços vêm com a data da busca. Histórico de
    preços, se for preciso, fica numa tabela própria, sem sobrescrever.
+6. **Exceções de tamanho (Magic)**: o arquivo de coleção do MTGJSON traz
+   todos os idiomas de todas as cartas (megabytes por coleção). Cada carta
+   `pt-mtgjson` guarda só a parte em português (`foreignData`) e os campos de
+   identificação (`uuid`, `setCode`, `number`, `name`, `finishes`). A lista de
+   coleções do MTGJSON (12 MB, com decks) vira um resumo em `source_documents`
+   (código, nome, tradução e se foi impressa em português).
 
 ## R3. Coleta aos poucos, gravando conforme chega
 
