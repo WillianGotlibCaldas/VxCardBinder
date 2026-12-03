@@ -99,6 +99,7 @@ std::unique_ptr<LibrarySession> LibrarySession::open(const vx::foundation::Libra
     resources.imageLibrary = parts->imageLibrary.get();
     // Antes da janela: o módulo ajusta a prioridade de idiomas do catálogo
     parts->game = createGameServices(resources);
+    parts->decks->setGame(parts->game->game());
 
     parts->window = std::make_unique<MainWindow>(info, parts->catalog.get(), parts->collection.get(),
                                                  parts->decks.get(), parts->game->sources(), parts->images.get());

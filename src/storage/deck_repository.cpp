@@ -4,6 +4,7 @@
 
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QVariant>
@@ -279,8 +280,59 @@ bool DeckRepository::saveCards(qint64 deckId, const domain::DeckQuantities &card
     return true;
 }
 
+domain::DeckCardTypes DeckRepository::loadMagicCardTypes() const
+{
+    domain::DeckCardTypes types;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    // [type_line, colors, legalities, oracle_text, card_faces] do JSON da Scryfall.
+    // Linhas sem type_line (MTGJSON) são completadas pelos outros idiomas.
+    if (!query.exec(QStringLiteral(
+            "SELECT id, json_extract(source_json, '$.type_line', '$.colors', '$.legalities',"
+            "                                     '$.oracle_text', '$.card_faces')"
+            " FROM cards WHERE json_valid(source_json) AND json_extract(source_json, '$.type_line') IS NOT NULL"))) {
+        m_lastError = query.lastError().text();
+        return types;
+    }
+    while (query.next()) {
+        const QJsonArray extra = QJsonDocument::fromJson(query.value(1).toString().toUtf8()).array();
+        domain::MagicCardFields fields;
+        fields.typeLine = extra.at(0).toString();
+        QJsonArray colors = extra.at(1).toArray();
+        QString oracle = extra.at(3).toString();
+        // Cartas de duas faces: cores e texto ficam nas faces
+        for (const QJsonValue &face : extra.at(4).toArray()) {
+            const QJsonObject object = face.toObject();
+            if (!extra.at(1).isArray()) {
+                for (const QJsonValue &color : object.value(QLatin1String("colors")).toArray())
+                    colors.append(color);
+            }
+            if (!extra.at(3).isString())
+                oracle += object.value(QLatin1String("oracle_text")).toString() + u'\n';
+        }
+        for (const QJsonValue &color : std::as_const(colors)) {
+            if (!fields.colors.contains(color.toString()))
+                fields.colors << color.toString();
+        }
+        const QJsonObject legalities = extra.at(2).toObject();
+        for (auto it = legalities.begin(); it != legalities.end(); ++it)
+            fields.legalities.insert(it.key(), it.value().toString());
+        fields.oracleText = oracle;
+        const domain::DeckCardType type = domain::classifyMagicCard(fields);
+
+        auto it = types.find(query.value(0).toString());
+        if (it == types.end())
+            types.insert(query.value(0).toString(), type);
+        else
+            domain::mergeDeckCardType(*it, type); // outro idioma da mesma carta
+    }
+    return types;
+}
+
 domain::DeckCardTypes DeckRepository::loadCardTypes() const
 {
+    if (m_game == domain::Game::Magic)
+        return loadMagicCardTypes();
     domain::DeckCardTypes types;
     QSqlQuery query(m_db);
     query.setForwardOnly(true);

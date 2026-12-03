@@ -41,12 +41,20 @@ public:
 
     // Tipo de cada carta do catálogo (grupo, estágio, tipo de Treinador e de
     // Energia, ACE SPEC, Radiante e legalidade), juntando todos os idiomas.
+    // Em Magic: tipo principal, cores e legalidade, do JSON da Scryfall.
     domain::DeckCardTypes loadCardTypes() const;
+
+    // Jogo da biblioteca: decide como as cartas são classificadas
+    void setGame(domain::Game game) { m_game = game; }
+    domain::Game game() const { return m_game; }
 
     QString lastError() const { return m_lastError; }
 
 private:
+    domain::DeckCardTypes loadMagicCardTypes() const;
+
     QSqlDatabase m_db;
+    domain::Game m_game = domain::Game::Pokemon;
     mutable QString m_lastError;
 };
 

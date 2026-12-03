@@ -742,6 +742,7 @@ QList<domain::CatalogEntry> CatalogRepository::loadCatalog() const
         // Variantes: objeto "variants" do idioma preferido que o tenha. Se o
         // TCGdex gerou as variantes sozinho, um JSON enxuto com o necessário
         // para domain::variantsFromJson usar os preços do TCGplayer
+        "        COALESCE("
         "        (SELECT CASE WHEN json_extract(x.source_json, '$.variants_detailed[0].variantId') = 'generated'"
         "                THEN json_object("
         "                  'variants', json(json_extract(x.source_json, '$.variants')),"
@@ -756,6 +757,13 @@ QList<domain::CatalogEntry> CatalogRepository::loadCatalog() const
         "            AND CASE WHEN json_valid(x.source_json)"
         "                     THEN json_type(x.source_json, '$.variants') = 'object' ELSE 0 END"
         "          ORDER BY p.rank LIMIT 1),"
+        // Scryfall (Magic): acabamentos em "finishes" (nonfoil, foil, etched)
+        "        (SELECT json_object('finishes', json(json_extract(x.source_json, '$.finishes')))"
+        "           FROM cards x JOIN prio p ON p.language = x.language"
+        "          WHERE x.id = ch.id AND x.source_json LIKE '%\"finishes\"%'"
+        "            AND CASE WHEN json_valid(x.source_json)"
+        "                     THEN json_type(x.source_json, '$.finishes') = 'array' ELSE 0 END"
+        "          ORDER BY p.rank LIMIT 1)),"
         "        EXISTS (SELECT 1 FROM cards x WHERE x.id = ch.id AND x.language IN (") + normalOnly + QStringLiteral("))"
         " FROM chosen ch JOIN ordered_set ds ON ds.id = ch.set_id"
         " WHERE ch.rn = 1"

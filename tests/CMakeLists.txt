@@ -18,6 +18,9 @@ vx_add_test(tst_catalog_repository storage/tst_catalog_repository.cpp)
 target_link_libraries(tst_catalog_repository PRIVATE vx_storage)
 
 # Decks: regras do domínio, estado do editor e repositório
+vx_add_test(tst_magic_decks storage/tst_magic_decks.cpp)
+target_link_libraries(tst_magic_decks PRIVATE vx_storage)
+
 vx_add_test(tst_deck_repository storage/tst_deck_repository.cpp)
 target_link_libraries(tst_deck_repository PRIVATE vx_storage vx_ui)
 

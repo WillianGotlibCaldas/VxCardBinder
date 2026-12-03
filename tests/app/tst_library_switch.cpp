@@ -5,6 +5,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QComboBox>
 #include <QFileInfo>
 #include <QMenuBar>
 #include <QSettings>
@@ -49,8 +50,17 @@ private slots:
         QCOMPARE(switcher.current()->info().id, QStringLiteral("magic"));
         QVERIFY(switcher.current()->window()->windowTitle().contains(QStringLiteral("Magic")));
         QVERIFY(QFileInfo::exists(vx::foundation::databaseFilePath(QStringLiteral("magic"))));
+        // Editor de deck com os formatos e as cores de Magic
+        auto *formats = switcher.current()->window()->findChild<QComboBox *>(QStringLiteral("deckFormat"));
+        QVERIFY(formats);
+        QCOMPARE(formats->count(), 8);
+        QVERIFY(switcher.current()->window()->findChild<QWidget *>(QStringLiteral("element11"))); // Branco
+        QVERIFY(!switcher.current()->window()->findChild<QWidget *>(QStringLiteral("element0"))); // Planta
 
         QVERIFY(switcher.switchTo(QStringLiteral("pokemon")));
+        formats = switcher.current()->window()->findChild<QComboBox *>(QStringLiteral("deckFormat"));
+        QVERIFY(formats);
+        QCOMPARE(formats->count(), 3);
         QCOMPARE(switcher.current()->info().id, QStringLiteral("pokemon"));
         QVERIFY(QFileInfo::exists(vx::foundation::databaseFilePath(QStringLiteral("pokemon"))));
         QCOMPARE(LibrarySwitcher::savedLibraryId(), QStringLiteral("pokemon"));

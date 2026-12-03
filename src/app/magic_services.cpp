@@ -107,6 +107,7 @@ public:
     }
 
     const SourcesDescription *sources() const override { return &m_sources; }
+    vx::domain::Game game() const override { return vx::domain::Game::Magic; }
 
     void attach(MainWindow *window) override
     {

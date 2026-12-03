@@ -90,6 +90,9 @@ void DeckListPage::reload()
         item->setData(DeckTileDelegate::DeckIdRole, deck.id);
         item->setData(DeckTileDelegate::CardCountRole, deck.cardCount);
         item->setData(DeckTileDelegate::FavoriteRole, deck.favorite);
+        const vx::domain::DeckRules rules = vx::domain::deckRules(m_decks->game(), deck.format);
+        item->setData(DeckTileDelegate::DeckSizeRole, rules.deckSize);
+        item->setData(DeckTileDelegate::ExactSizeRole, rules.exactSize);
         QVariantList colors;
         for (const vx::domain::ElementType color : deck.colors)
             colors << int(color);
@@ -220,8 +223,8 @@ void DeckListPage::fillDeckMenu(QMenu *menu, QListWidgetItem *item, bool full)
     none->setCheckable(true);
     none->setChecked(current.isEmpty());
     colorMenu->addSeparator();
-    for (int i = 0; i < vx::domain::kElementTypeCount; ++i) {
-        const auto element = static_cast<vx::domain::ElementType>(i);
+    for (const vx::domain::ElementType element : vx::domain::gameElements(m_decks->game())) {
+        const int i = int(element);
         QAction *action = colorMenu->addAction(vx::ui::elementIcon(element), vx::ui::elementName(element), this,
                                                [this, deckId, i] { toggleDeckColor(deckId, i); });
         action->setObjectName(QStringLiteral("color:") + vx::domain::elementKey(element));

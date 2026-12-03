@@ -92,9 +92,17 @@ void DeckContents::setFormat(domain::DeckFormat format)
     emit changed();
 }
 
+void DeckContents::setGame(domain::Game game)
+{
+    if (game == m_game)
+        return;
+    m_game = game;
+    emit changed();
+}
+
 domain::DeckAddCheck DeckContents::checkAdd(const QString &cardId, const QString &name, int available) const
 {
-    return domain::checkDeckAdd(stats(), m_types.value(cardId), copiesOfName(name), available);
+    return domain::checkDeckAdd(stats(), m_types.value(cardId), copiesOfName(name), available, rules());
 }
 
 domain::DeckAddCheck DeckContents::add(const QString &cardId, int variant, const QString &name, int available)
@@ -127,16 +135,19 @@ bool DeckContents::remove(const QString &cardId, int variant)
     return true;
 }
 
-QString deckAddCheckMessage(domain::DeckAddCheck check, const QString &cardName)
+QString deckAddCheckMessage(domain::DeckAddCheck check, const QString &cardName, const domain::DeckRules &rules)
 {
     switch (check) {
     case domain::DeckAddCheck::Ok:
         break;
     case domain::DeckAddCheck::DeckFull:
-        return QCoreApplication::translate("DeckContents", "O deck já tem %1 cartas.").arg(domain::kDeckSize);
+        return QCoreApplication::translate("DeckContents", "O deck já tem %1 cartas.").arg(rules.deckSize);
     case domain::DeckAddCheck::CopyLimit:
+        if (rules.maxCopies == 1)
+            return QCoreApplication::translate("DeckContents", "Só pode haver uma cópia de \"%1\" neste formato.")
+                .arg(cardName);
         return QCoreApplication::translate("DeckContents", "Máximo de %1 cópias de \"%2\".")
-            .arg(domain::kMaxCopies)
+            .arg(rules.maxCopies)
             .arg(cardName);
     case domain::DeckAddCheck::AceSpecLimit:
         return QCoreApplication::translate("DeckContents", "Só pode haver %1 carta ACE SPEC no deck.")

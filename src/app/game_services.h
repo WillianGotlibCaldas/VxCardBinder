@@ -1,5 +1,6 @@
 #pragma once
 
+#include "domain/deck.h"
 #include "foundation/libraries.h"
 
 #include <memory>
@@ -37,6 +38,9 @@ public:
     // Fontes de dados do jogo para a página "Fontes de dados"; nullptr
     // enquanto o jogo ainda não tem fontes.
     virtual const SourcesDescription *sources() const { return nullptr; }
+
+    // Jogo: regras de deck, formatos, cores e grupos de carta
+    virtual vx::domain::Game game() const { return vx::domain::Game::Pokemon; }
 
     // Liga os serviços à janela recém-criada e começa a atualização.
     virtual void attach(MainWindow *window) = 0;

@@ -23,9 +23,15 @@ public:
     enum class Mode { Deck, Collection };
 
     // Filtro por grupo da grade da coleção (um bit por valor em setKindFilters)
-    enum class KindFilter { Pokemon, BasicPokemon, Trainer, Supporter, Item, Tool, Stadium, AceSpec, Energy };
-    static constexpr int kKindFilterCount = 9;
+    enum class KindFilter {
+        Pokemon, BasicPokemon, Trainer, Supporter, Item, Tool, Stadium, AceSpec, Energy,
+        // Magic
+        Creature, Planeswalker, Instant, Sorcery, Artifact, Enchantment, Land
+    };
+    static constexpr int kKindFilterCount = 16;
     static constexpr quint32 kindBit(KindFilter kind) { return 1u << int(kind); }
+    // Grupos de cada jogo, na ordem da barra de filtros
+    static QList<KindFilter> kindFilters(domain::Game game);
 
     DeckCardProxy(Mode mode, DeckContents *contents, QObject *parent = nullptr);
 

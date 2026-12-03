@@ -100,6 +100,33 @@ QLabel *boldLabel(const QString &text, QWidget *parent, int extraPoints = 0)
     return label;
 }
 
+// Nome do formato no seletor e nas mensagens
+QString formatName(vx::domain::DeckFormat format)
+{
+    using vx::domain::DeckFormat;
+    switch (format) {
+    case DeckFormat::Standard:
+        return QCoreApplication::translate("DeckEditorPage", "Padrão");
+    case DeckFormat::Expanded:
+        return QCoreApplication::translate("DeckEditorPage", "Expandido");
+    case DeckFormat::Pioneer:
+        return QStringLiteral("Pioneer");
+    case DeckFormat::Modern:
+        return QStringLiteral("Modern");
+    case DeckFormat::Legacy:
+        return QStringLiteral("Legacy");
+    case DeckFormat::Vintage:
+        return QStringLiteral("Vintage");
+    case DeckFormat::Pauper:
+        return QStringLiteral("Pauper");
+    case DeckFormat::Commander:
+        return QStringLiteral("Commander");
+    case DeckFormat::Unlimited:
+        break;
+    }
+    return QCoreApplication::translate("DeckEditorPage", "Livre");
+}
+
 } // namespace
 
 DeckEditorPage::DeckEditorPage(vx::storage::DeckRepository *decks, vx::ui::CardListModel *cards,
@@ -114,6 +141,8 @@ DeckEditorPage::DeckEditorPage(vx::storage::DeckRepository *decks, vx::ui::CardL
     , m_collectionDelegate(new vx::ui::CardDelegate(images))
     , m_noticeTimer(new QTimer(this))
 {
+    // Jogo da biblioteca: regras, formatos, filtros e estatísticas
+    m_contents->setGame(decks->game());
     m_deckProxy->setSourceModel(cards);
     m_collectionProxy->setSourceModel(cards);
 
@@ -303,11 +332,13 @@ QWidget *DeckEditorPage::createStatsPanel()
     formatRow->addWidget(new QLabel(tr("Formato"), panel));
     m_formatBox = new QComboBox(panel);
     m_formatBox->setObjectName(QStringLiteral("deckFormat"));
-    m_formatBox->addItem(tr("Padrão"), int(vx::domain::DeckFormat::Standard));
-    m_formatBox->addItem(tr("Expandido"), int(vx::domain::DeckFormat::Expanded));
-    m_formatBox->addItem(tr("Livre"), int(vx::domain::DeckFormat::Unlimited));
-    m_formatBox->setToolTip(tr("Padrão e Expandido seguem a lista de cartas permitidas de cada formato; "
-                               "Livre aceita qualquer carta"));
+    const bool magic = m_contents->game() == vx::domain::Game::Magic;
+    for (const vx::domain::DeckFormat format : vx::domain::gameFormats(m_contents->game()))
+        m_formatBox->addItem(formatName(format), int(format));
+    m_formatBox->setToolTip(magic ? tr("Cada formato segue a lista de cartas permitidas; Commander tem 100 "
+                                       "cartas, uma de cada; Livre aceita qualquer carta")
+                                  : tr("Padrão e Expandido seguem a lista de cartas permitidas de cada formato; "
+                                       "Livre aceita qualquer carta"));
     connect(m_formatBox, &QComboBox::activated, this, [this] {
         m_contents->setFormat(static_cast<vx::domain::DeckFormat>(m_formatBox->currentData().toInt()));
         setDirty(true);
@@ -322,7 +353,7 @@ QWidget *DeckEditorPage::createStatsPanel()
     layout->addWidget(m_totalLabel);
 
     m_totalBar = new QProgressBar(panel);
-    m_totalBar->setRange(0, vx::domain::kDeckSize);
+    m_totalBar->setRange(0, m_contents->rules().deckSize);
     m_totalBar->setTextVisible(false);
     m_totalBar->setFixedHeight(8);
     layout->addWidget(m_totalBar);
@@ -374,6 +405,27 @@ QWidget *DeckEditorPage::createStatsPanel()
         grid->addWidget(heading, row++, 0, 1, 3);
     };
 
+    if (magic) {
+        // Magic: grupos pelo tipo principal da carta
+        const QColor permanent(0x7F, 0x8C, 0x8D);
+        addRow(QStringLiteral("creatures"), QColor(0xB0, 0x5A, 0x2C), tr("Criaturas"), tr("Cartas de Criatura"), false);
+        addRow(QStringLiteral("planeswalkers"), QColor(0x7A, 0x4E, 0xA8), tr("Planeswalkers"),
+               tr("Planeswalkers"), false);
+        addRow(QStringLiteral("battles"), QColor(0x7A, 0x4E, 0xA8), tr("Batalhas"), tr("Batalhas"), false);
+        addRow(QStringLiteral("instants"), QColor(0x2F, 0x7F, 0xC8), tr("Mágicas Instantâneas"),
+               tr("Mágicas Instantâneas"), false);
+        addRow(QStringLiteral("sorceries"), QColor(0xC0, 0x39, 0x2B), tr("Feitiços"), tr("Feitiços"), false);
+        addRow(QStringLiteral("artifacts"), permanent, tr("Artefatos"), tr("Artefatos sem outro tipo principal"),
+               false);
+        addRow(QStringLiteral("enchantments"), QColor(0x16, 0xA0, 0x85), tr("Encantamentos"),
+               tr("Encantamentos sem outro tipo principal"), false);
+        addRow(QStringLiteral("lands"), QColor(0x8B, 0x6B, 0x3D), tr("Terrenos"), tr("Cartas de Terreno"), false);
+        addRow(QStringLiteral("basicLands"), QColor(0x8B, 0x6B, 0x3D), tr("Básicos"),
+               tr("Terrenos básicos: sem limite de cópias"), true);
+        addRow(QStringLiteral("unknown"), kUnknownColor, tr("Sem tipo"),
+               tr("Cartas cujo tipo a fonte ainda não informou"), false);
+        layout->addLayout(grid);
+    } else {
     addRow(QStringLiteral("pokemon"), kPokemonColor, tr("Pokémon"), tr("Cartas de Pokémon"), false);
     addRow(QStringLiteral("basic"), kPokemonColor, tr("Básicos"),
            tr("Pokémon Básicos: o deck precisa de pelo menos %1").arg(vx::domain::kMinBasicPokemon), true);
@@ -400,6 +452,7 @@ QWidget *DeckEditorPage::createStatsPanel()
     addRow(QStringLiteral("radiant"), kRadiantColor, tr("Radiante"),
            tr("Pokémon Radiantes: máximo de %1 por deck").arg(vx::domain::kMaxRadiant), false);
     layout->addLayout(grid);
+    }
 
     // O que falta para o deck valer, um item por linha
     m_problemsLabel = new QLabel(panel);
@@ -488,11 +541,11 @@ QWidget *DeckEditorPage::createIconFilterBar(QWidget *parent)
         return button;
     };
 
-    layout->addWidget(new QLabel(tr("Tipo:"), bar));
-    for (int i = 0; i < vx::domain::kElementTypeCount; ++i) {
-        const auto element = static_cast<vx::domain::ElementType>(i);
+    const vx::domain::Game game = m_contents->game();
+    layout->addWidget(new QLabel(game == vx::domain::Game::Magic ? tr("Cor:") : tr("Tipo:"), bar));
+    for (const vx::domain::ElementType element : vx::domain::gameElements(game)) {
         auto *button = makeButton(vx::ui::elementIcon(element), vx::ui::elementName(element),
-                                  QStringLiteral("element%1").arg(i));
+                                  QStringLiteral("element%1").arg(int(element)));
         button->setProperty("filterBit", int(vx::domain::elementBit(element)));
         m_elementButtons.append(button);
         layout->addWidget(button);
@@ -506,10 +559,9 @@ QWidget *DeckEditorPage::createIconFilterBar(QWidget *parent)
     layout->addSpacing(6);
 
     layout->addWidget(new QLabel(tr("Carta:"), bar));
-    for (int i = 0; i < DeckCardProxy::kKindFilterCount; ++i) {
-        const auto kind = static_cast<DeckCardProxy::KindFilter>(i);
+    for (const DeckCardProxy::KindFilter kind : DeckCardProxy::kindFilters(game)) {
         auto *button = makeButton(vx::ui::kindFilterIcon(kind), vx::ui::kindFilterName(kind),
-                                  QStringLiteral("kind%1").arg(i));
+                                  QStringLiteral("kind%1").arg(int(kind)));
         button->setProperty("filterBit", qlonglong(DeckCardProxy::kindBit(kind)));
         m_kindButtons.append(button);
         layout->addWidget(button);
@@ -693,7 +745,7 @@ void DeckEditorPage::addCard(const QModelIndex &catalogIndex)
     const vx::domain::DeckAddCheck check =
         m_contents->add(cardId, variant, name, m_collectionProxy->available(catalogIndex));
     if (check != vx::domain::DeckAddCheck::Ok) {
-        showNotice(vx::ui::deckAddCheckMessage(check, name));
+        showNotice(vx::ui::deckAddCheckMessage(check, name, m_contents->rules()));
         return;
     }
     m_notice->clear();
@@ -702,10 +754,14 @@ void DeckEditorPage::addCard(const QModelIndex &catalogIndex)
 
 void DeckEditorPage::updateStats()
 {
-    using vx::domain::kDeckSize;
     const vx::domain::DeckStats stats = m_contents->stats();
-    m_totalLabel->setText(QStringLiteral("%1/%2").arg(stats.total).arg(kDeckSize));
-    m_totalBar->setValue(std::min(stats.total, kDeckSize));
+    const vx::domain::DeckRules rules = m_contents->rules();
+    const int deckSize = rules.deckSize;
+    const bool magic = m_contents->game() == vx::domain::Game::Magic;
+    m_totalLabel->setText(rules.exactSize ? QStringLiteral("%1/%2").arg(stats.total).arg(deckSize)
+                                          : tr("%1 (mín. %2)").arg(stats.total).arg(deckSize));
+    m_totalBar->setRange(0, deckSize);
+    m_totalBar->setValue(std::min(stats.total, deckSize));
 
     auto setValue = [this](const QString &key, const QString &text) {
         if (QLabel *label = m_statValues.value(key))
@@ -717,6 +773,19 @@ void DeckEditorPage::updateStats()
         for (QWidget *widget : m_statRows.value(key))
             widget->setVisible(visible);
     };
+    // Magic
+    setCount(QStringLiteral("creatures"), stats.creatures);
+    setCount(QStringLiteral("planeswalkers"), stats.planeswalkers);
+    showRow(QStringLiteral("planeswalkers"), magic && stats.planeswalkers > 0);
+    setCount(QStringLiteral("battles"), stats.battles);
+    showRow(QStringLiteral("battles"), magic && stats.battles > 0);
+    setCount(QStringLiteral("instants"), stats.instants);
+    setCount(QStringLiteral("sorceries"), stats.sorceries);
+    setCount(QStringLiteral("artifacts"), stats.artifacts);
+    setCount(QStringLiteral("enchantments"), stats.enchantments);
+    setCount(QStringLiteral("lands"), stats.lands);
+    setCount(QStringLiteral("basicLands"), stats.basicLands);
+    // Pokémon
     setCount(QStringLiteral("pokemon"), stats.pokemon);
     setCount(QStringLiteral("basic"), stats.basicPokemon);
     setCount(QStringLiteral("stage1"), stats.stage1);
@@ -740,9 +809,11 @@ void DeckEditorPage::updateStats()
     const QString formatName = m_formatBox->itemText(m_formatBox->findData(int(m_contents->format())));
     QStringList problems;
     QStringList notes;
-    if (stats.total < kDeckSize)
-        problems << tr("Faltam %n carta(s) para %1.", nullptr, kDeckSize - stats.total).arg(kDeckSize);
-    if (stats.basicPokemon < vx::domain::kMinBasicPokemon)
+    if (stats.total < deckSize)
+        problems << tr("Faltam %n carta(s) para %1.", nullptr, deckSize - stats.total).arg(deckSize);
+    if (rules.exactSize && stats.total > deckSize)
+        problems << tr("O deck tem %n carta(s) a mais.", nullptr, stats.total - deckSize);
+    if (rules.pokemonLimits && stats.basicPokemon < vx::domain::kMinBasicPokemon)
         problems << tr("O deck precisa de pelo menos 1 Pokémon Básico.");
     if (stats.notLegal > 0)
         problems << tr("%n carta(s) não vale(m) no formato %1.", nullptr, stats.notLegal).arg(formatName);
@@ -759,14 +830,17 @@ void DeckEditorPage::updateStats()
     m_problemsLabel->setText(html);
     m_problemsLabel->setVisible(!html.isEmpty());
 
-    const bool valid = stats.isValid();
+    const bool valid = stats.isValid(rules);
     m_statusLabel->setText(valid ? tr("✓ Deck válido (%1)").arg(formatName) : tr("Deck incompleto"));
     QPalette statusPalette = m_statusLabel->palette();
     statusPalette.setColor(QPalette::Window, valid ? QColor(0x2E, 0x9E, 0x5B) : QColor(0xD9, 0x7A, 0x00));
     statusPalette.setColor(QPalette::WindowText, Qt::white);
     m_statusLabel->setPalette(statusPalette);
-    m_statusLabel->setToolTip(valid ? tr("60 cartas, com Pokémon Básico e todas permitidas no formato")
-                                    : problems.join(u'\n'));
+    const QString validTip = magic ? (rules.exactSize ? tr("%1 cartas, todas permitidas no formato").arg(deckSize)
+                                                      : tr("%1 cartas ou mais, todas permitidas no formato")
+                                                            .arg(deckSize))
+                                   : tr("60 cartas, com Pokémon Básico e todas permitidas no formato");
+    m_statusLabel->setToolTip(valid ? validTip : problems.join(u'\n'));
 
     auto *stack = qobject_cast<QStackedLayout *>(m_deckView->parentWidget()->layout());
     if (stack)
