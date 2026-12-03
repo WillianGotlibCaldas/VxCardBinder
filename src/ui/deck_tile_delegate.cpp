@@ -22,13 +22,15 @@ constexpr int kPadding = 10;
 constexpr int kCoverHeight = 200;
 constexpr qreal kRadius = 14.0;
 
-// Caixa do deck: azul-escuro; "Criar Deck": dourado
-const QColor kBoxTop(0x2B, 0x4C, 0x8C);
-const QColor kBoxBottom(0x14, 0x26, 0x4A);
+// Caixa do deck sem cor e "Criar Deck": cinzas neutros do modo escuro
+const QColor kBoxTop(0x3C, 0x3E, 0x44);
+const QColor kBoxBorder(0x55, 0x58, 0x60);
+const QColor kBoxBottom(0x25, 0x26, 0x2A);
+const QColor kCreateTop(0x34, 0x36, 0x3B);
+const QColor kCreateBottom(0x2A, 0x2B, 0x30);
+const QColor kCreateInk(0xC8, 0xCB, 0xD2);
+// Estrela do favorito
 const QColor kGoldTop(0xFF, 0xE0, 0x6E);
-const QColor kGoldBottom(0xF2, 0xA9, 0x1E);
-const QColor kGoldBorder(0xB9, 0x7A, 0x00);
-const QColor kNavy(0x1B, 0x2F, 0x5E);
 
 QRectF tileRect(const QStyleOptionViewItem &option)
 {
@@ -80,34 +82,28 @@ void DeckTileDelegate::paintCreateTile(QPainter *painter, const QStyleOptionView
     const bool pressed = (option.state & QStyle::State_Selected) && (option.state & QStyle::State_HasFocus)
                          && hovered;
 
-    // Sombra discreta embaixo, depois o bloco dourado
+    // Sombra discreta embaixo, depois o bloco cinza com borda tracejada
+    // (lugar vazio para um deck novo)
     painter->setPen(Qt::NoPen);
     painter->setBrush(QColor(0, 0, 0, 50));
     painter->drawRoundedRect(tile.translated(0, 3), kRadius, kRadius);
 
-    QLinearGradient gold(tile.topLeft(), tile.bottomLeft());
-    gold.setColorAt(0.0, hovered ? kGoldTop.lighter(108) : kGoldTop);
-    gold.setColorAt(1.0, pressed ? kGoldBottom.darker(110) : (hovered ? kGoldBottom.lighter(106) : kGoldBottom));
-    painter->setBrush(gold);
-    painter->setPen(QPen(kGoldBorder, 2.0));
+    QLinearGradient box(tile.topLeft(), tile.bottomLeft());
+    box.setColorAt(0.0, hovered ? kCreateTop.lighter(125) : kCreateTop);
+    box.setColorAt(1.0, pressed ? kCreateBottom.darker(115) : (hovered ? kCreateBottom.lighter(120) : kCreateBottom));
+    painter->setBrush(box);
+    QPen border(hovered ? kCreateInk : kBoxBorder, 2.0, Qt::DashLine);
+    painter->setPen(border);
     painter->drawRoundedRect(tile, kRadius, kRadius);
 
-    // Brilho na metade de cima
-    QRectF shine = tile.adjusted(4, 4, -4, -tile.height() / 2);
-    QLinearGradient gloss(shine.topLeft(), shine.bottomLeft());
-    gloss.setColorAt(0.0, QColor(255, 255, 255, 110));
-    gloss.setColorAt(1.0, QColor(255, 255, 255, 0));
-    painter->setPen(Qt::NoPen);
-    painter->setBrush(gloss);
-    painter->drawRoundedRect(shine, kRadius - 4, kRadius - 4);
-
     // Círculo com "+"
+    const QColor ink = hovered ? kCreateInk.lighter(115) : kCreateInk;
     const QPointF center(tile.center().x(), tile.top() + tile.height() * 0.42);
     const qreal radius = 38.0;
-    painter->setBrush(QColor(255, 255, 255, 235));
-    painter->setPen(QPen(kNavy, 3.0));
+    painter->setBrush(QColor(255, 255, 255, hovered ? 22 : 12));
+    painter->setPen(QPen(ink, 3.0));
     painter->drawEllipse(center, radius, radius);
-    QPen plus(kNavy, 9.0, Qt::SolidLine, Qt::RoundCap);
+    QPen plus(ink, 9.0, Qt::SolidLine, Qt::RoundCap);
     painter->setPen(plus);
     const qreal arm = radius * 0.5;
     painter->drawLine(QPointF(center.x() - arm, center.y()), QPointF(center.x() + arm, center.y()));
@@ -118,7 +114,7 @@ void DeckTileDelegate::paintCreateTile(QPainter *painter, const QStyleOptionView
     font.setPointSize(font.pointSize() + 6);
     font.setBold(true);
     painter->setFont(font);
-    painter->setPen(kNavy);
+    painter->setPen(ink);
     const QRectF label(tile.left(), center.y() + radius + 14, tile.width(), 40);
     painter->drawText(label, Qt::AlignHCenter | Qt::AlignTop, tr("Criar Deck"));
 }
@@ -135,14 +131,14 @@ void DeckTileDelegate::paintDeckTile(QPainter *painter, const QStyleOptionViewIt
     painter->drawRoundedRect(tile.translated(0, 3), kRadius, kRadius);
 
     // Cores do deck (tipo elemental): uma cor ou duas divididas na diagonal;
-    // sem cor, o azul padrão
+    // sem cor, o cinza neutro
     QList<QColor> colors;
     for (const QVariant &value : index.data(ColorsRole).toList())
         colors << elementColor(static_cast<domain::ElementType>(value.toInt()));
-    QColor border = kBoxBottom.darker(130);
+    QColor border = kBoxBorder;
     if (colors.isEmpty()) {
         QLinearGradient box(tile.topLeft(), tile.bottomLeft());
-        box.setColorAt(0.0, hovered ? kBoxTop.lighter(115) : kBoxTop);
+        box.setColorAt(0.0, hovered ? kBoxTop.lighter(125) : kBoxTop);
         box.setColorAt(1.0, kBoxBottom);
         painter->setBrush(box);
     } else {
