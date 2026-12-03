@@ -25,5 +25,6 @@ add_library(vx_ui STATIC
     type_icon.cpp
 )
 target_include_directories(vx_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
-target_link_libraries(vx_ui PUBLIC vx_domain vx_services Qt6::Widgets)
+# Svg: símbolos de coleção, mana e tipos de carta (Magic) vêm em SVG
+target_link_libraries(vx_ui PUBLIC vx_domain vx_services Qt6::Widgets Qt6::Svg)
 vx_set_warnings(vx_ui)

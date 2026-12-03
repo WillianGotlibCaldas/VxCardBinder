@@ -35,6 +35,7 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QTreeWidget>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <tuple>
@@ -561,7 +562,14 @@ void MainWindow::applySetIcon(QTreeWidgetItem *item)
     QPixmap icon(kSetIconSize, kSetIconSize);
     icon.fill(Qt::transparent);
     const QString symbolUrl = item->data(0, kSetSymbolRole).toString();
-    const QPixmap symbol = symbolUrl.isEmpty() ? QPixmap() : m_images->setSymbol(symbolUrl);
+    QPixmap symbol = symbolUrl.isEmpty() ? QPixmap() : m_images->setSymbol(symbolUrl);
+    if (!symbol.isNull() && QUrl(symbolUrl).path().endsWith(QLatin1String(".svg"))) {
+        // Símbolo em SVG sem cor (Magic, Scryfall): pinta com a cor do texto,
+        // para aparecer no tema claro e no escuro
+        QPainter tint(&symbol);
+        tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        tint.fillRect(symbol.rect(), m_setTree->palette().color(QPalette::Text));
+    }
     if (!symbol.isNull()) {
         const QPixmap scaled = symbol.scaled(icon.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
         QPainter painter(&icon);

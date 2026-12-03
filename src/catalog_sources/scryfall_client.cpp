@@ -227,6 +227,8 @@ QList<domain::CardSet> ScryfallClient::parseSets(const QByteArray &json, QString
         set.serieId = str(object, "parent_set_code").isEmpty() ? set.id : str(object, "parent_set_code");
         set.serieName = str(object, "set_type");
         set.releaseDate = str(object, "released_at");
+        // Símbolo da coleção em SVG (svgs.scryfall.io, sem limite de pedidos)
+        set.symbolUrl = str(object, "icon_svg_uri");
         set.totalCount = object.value(QLatin1String("card_count")).toInt();
         set.officialCount = object.value(QLatin1String("printed_size")).toInt(set.totalCount);
         set.position = position++;

@@ -32,6 +32,7 @@ private slots:
         QCOMPARE(sets.at(0).totalCount, 281);
         QCOMPARE(sets.at(0).releaseDate, QStringLiteral("2022-09-09"));
         QCOMPARE(sets.at(0).detailLevel, int(vx::domain::DetailFull));
+        QCOMPARE(sets.at(0).symbolUrl, QStringLiteral("https://svgs.scryfall.io/sets/dmu.svg?1796014800"));
         QVERIFY(!sets.at(0).sourceJson.isEmpty());
         QCOMPARE(sets.at(1).id, QStringLiteral("pdmu"));
         QCOMPARE(sets.at(1).serieId, QStringLiteral("dmu"));
@@ -97,6 +98,21 @@ private slots:
         QCOMPARE(ImageLibrary::relativePathFor(base, QStringLiteral("low")),
                  QStringLiteral("scryfall/front/8/4/841a3d83/low.jpg"));
         QVERIFY(ImageLibrary::fallbackUrl(base, QStringLiteral("en")).isEmpty());
+    }
+
+    void svgSymbolsInLibrary()
+    {
+        using vx::services::ImageLibrary;
+        // Símbolo de coleção: baixado como está, guardado pelo caminho (sem a query)
+        const QString set = QStringLiteral("https://svgs.scryfall.io/sets/dmu.svg?1796014800");
+        QCOMPARE(ImageLibrary::downloadUrlFor(set, QStringLiteral("symbol")), set);
+        QCOMPARE(ImageLibrary::relativePathFor(set, QStringLiteral("symbol")),
+                 QStringLiteral("symbols/svgs.scryfall.io/sets/dmu.svg"));
+        // Tipo de carta (projeto Mana)
+        const QString creature =
+            QStringLiteral("https://raw.githubusercontent.com/andrewgioia/mana/master/svg/creature.svg");
+        QCOMPARE(ImageLibrary::relativePathFor(creature, QStringLiteral("symbol")),
+                 QStringLiteral("symbols/raw.githubusercontent.com/andrewgioia/mana/master/svg/creature.svg"));
     }
 
     void mtgjsonSetList()

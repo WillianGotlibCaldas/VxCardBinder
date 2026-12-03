@@ -25,6 +25,7 @@ public:
     // `baseUrl` é a URL da carta sem qualidade/extensão (formato TCGdex).
     QPixmap pixmap(const QString &baseUrl, State *state = nullptr);
     // Símbolo da coleção (`CardSet::symbolUrl`), para a lista de coleções.
+    // Também os símbolos de mana e de tipo de carta (Magic, SVG).
     QPixmap setSymbol(const QString &symbolUrl, State *state = nullptr);
 
 signals:

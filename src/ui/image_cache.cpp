@@ -2,6 +2,9 @@
 
 #include "services/image_library.h"
 
+#include <QPainter>
+#include <QSvgRenderer>
+
 namespace vx::ui {
 
 namespace {
@@ -13,6 +16,27 @@ const QString kSymbolQuality = QStringLiteral("symbol");
 int costInKb(const QPixmap &pixmap)
 {
     return qMax(1, pixmap.width() * pixmap.height() * pixmap.depth() / 8 / 1024);
+}
+
+// SVG desenhado com o maior lado em kSvgSize px, fundo transparente: nítido
+// quando reduzido para ícone, sem depender do plugin de imagens do Qt
+constexpr int kSvgSize = 128;
+
+QPixmap renderSvg(const QString &file)
+{
+    QSvgRenderer renderer(file);
+    if (!renderer.isValid())
+        return {};
+    QSizeF size = renderer.defaultSize();
+    if (size.isEmpty())
+        size = QSizeF(kSvgSize, kSvgSize);
+    size.scale(kSvgSize, kSvgSize, Qt::KeepAspectRatio);
+    QPixmap pixmap(size.toSize());
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    renderer.render(&painter);
+    return pixmap;
 }
 
 } // namespace
@@ -66,7 +90,11 @@ QPixmap ImageCache::load(const QString &baseUrl, const QString &quality, State *
     }
 
     QPixmap loaded;
-    if (file.isEmpty() || !loaded.load(file)) {
+    if (file.endsWith(QLatin1String(".svg"), Qt::CaseInsensitive))
+        loaded = renderSvg(file);
+    else if (!file.isEmpty())
+        loaded.load(file);
+    if (loaded.isNull()) {
         setState(State::Unavailable);
         return {};
     }

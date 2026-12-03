@@ -64,6 +64,7 @@ private:
 
     vx::storage::DeckRepository *m_decks;
     vx::ui::CardListModel *m_cards;
+    vx::ui::ImageCache *m_images = nullptr; // símbolos de cor (Magic) no menu
     QListWidget *m_list;
     QLabel *m_subtitle;
     std::function<void(QMenu *, const QPoint &)> m_menuRunner;

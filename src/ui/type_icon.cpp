@@ -1,5 +1,7 @@
 #include "ui/type_icon.h"
 
+#include "ui/image_cache.h"
+
 #include <QCoreApplication>
 #include <QFont>
 #include <QPainter>
@@ -396,6 +398,117 @@ QIcon kindFilterIcon(Kind kind)
 {
     const KindInfo info = kindInfo(kind);
     return makeIcon(false, info.color, Qt::white, info.glyph);
+}
+
+QString magicSymbolUrl(ElementType element)
+{
+    const char *code = nullptr;
+    switch (element) {
+    case ElementType::White:
+        code = "W";
+        break;
+    case ElementType::Blue:
+        code = "U";
+        break;
+    case ElementType::Black:
+        code = "B";
+        break;
+    case ElementType::Red:
+        code = "R";
+        break;
+    case ElementType::Green:
+        code = "G";
+        break;
+    case ElementType::Colorless:
+        code = "C";
+        break;
+    default:
+        return {};
+    }
+    return QStringLiteral("https://svgs.scryfall.io/card-symbols/%1.svg").arg(QLatin1String(code));
+}
+
+QString magicSymbolUrl(Kind kind)
+{
+    const char *name = nullptr;
+    switch (kind) {
+    case Kind::Creature:
+        name = "creature";
+        break;
+    case Kind::Planeswalker:
+        name = "planeswalker";
+        break;
+    case Kind::Instant:
+        name = "instant";
+        break;
+    case Kind::Sorcery:
+        name = "sorcery";
+        break;
+    case Kind::Artifact:
+        name = "artifact";
+        break;
+    case Kind::Enchantment:
+        name = "enchantment";
+        break;
+    case Kind::Land:
+        name = "land";
+        break;
+    default:
+        return {};
+    }
+    return QStringLiteral("https://raw.githubusercontent.com/andrewgioia/mana/master/svg/%1.svg")
+        .arg(QLatin1String(name));
+}
+
+QIcon elementIcon(ElementType element, ImageCache *images)
+{
+    const QString url = magicSymbolUrl(element);
+    if (!images || url.isEmpty())
+        return elementIcon(element);
+    const QPixmap symbol = images->setSymbol(url);
+    if (symbol.isNull())
+        return elementIcon(element);
+    // Símbolo de mana já é o círculo colorido
+    QIcon icon;
+    for (int size : {16, 22, 32, 48})
+        icon.addPixmap(symbol.scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    return icon;
+}
+
+QIcon kindFilterIcon(Kind kind, ImageCache *images)
+{
+    const QString url = magicSymbolUrl(kind);
+    if (!images || url.isEmpty())
+        return kindFilterIcon(kind);
+    const QPixmap symbol = images->setSymbol(url);
+    if (symbol.isNull())
+        return kindFilterIcon(kind);
+    // Glifo do tipo em branco sobre o quadrado na cor do grupo
+    QPixmap white(symbol.size());
+    white.fill(Qt::transparent);
+    {
+        QPainter p(&white);
+        p.drawPixmap(0, 0, symbol);
+        p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        p.fillRect(white.rect(), Qt::white);
+    }
+    const QColor background = kindInfo(kind).color;
+    QIcon icon;
+    for (int size : {16, 22, 32, 48}) {
+        QPixmap pixmap(size, size);
+        pixmap.fill(Qt::transparent);
+        QPainter p(&pixmap);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        p.setBrush(background);
+        p.drawRoundedRect(QRectF(0, 0, size, size), size * 0.22, size * 0.22);
+        const int inner = qRound(size * 0.72);
+        const QPixmap glyph = white.scaled(inner, inner, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        p.drawPixmap((size - glyph.width()) / 2, (size - glyph.height()) / 2, glyph);
+        p.end();
+        icon.addPixmap(pixmap);
+    }
+    return icon;
 }
 
 } // namespace vx::ui

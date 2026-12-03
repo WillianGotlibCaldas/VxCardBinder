@@ -11,7 +11,8 @@ inline QByteArray scryfallSets()
 {
     return R"json({"object":"list","has_more":false,"data":[
         {"code":"dmu","name":"Dominaria United","set_type":"expansion","card_count":281,
-         "printed_size":281,"released_at":"2022-09-09","digital":false},
+         "printed_size":281,"released_at":"2022-09-09","digital":false,
+         "icon_svg_uri":"https://svgs.scryfall.io/sets/dmu.svg?1796014800"},
         {"code":"tdmu","name":"Dominaria United Tokens","set_type":"token","card_count":20,"digital":false},
         {"code":"ydmu","name":"Alchemy: Dominaria","set_type":"alchemy","card_count":30,"digital":true},
         {"code":"pdmu","name":"Dominaria United Promos","set_type":"promo","card_count":5,

@@ -141,8 +141,12 @@ DeckEditorPage::DeckEditorPage(vx::storage::DeckRepository *decks, vx::ui::CardL
     , m_collectionDelegate(new vx::ui::CardDelegate(images))
     , m_noticeTimer(new QTimer(this))
 {
+    m_images = images;
     // Jogo da biblioteca: regras, formatos, filtros e estatísticas
     m_contents->setGame(decks->game());
+    // Símbolos de Magic chegam depois do primeiro desenho dos filtros
+    if (m_contents->game() == vx::domain::Game::Magic && images)
+        connect(images, &vx::ui::ImageCache::setSymbolReady, this, &DeckEditorPage::refreshIconFilters);
     m_deckProxy->setSourceModel(cards);
     m_collectionProxy->setSourceModel(cards);
 
@@ -425,6 +429,7 @@ QWidget *DeckEditorPage::createStatsPanel()
         addRow(QStringLiteral("unknown"), kUnknownColor, tr("Sem tipo"),
                tr("Cartas cujo tipo a fonte ainda não informou"), false);
         layout->addLayout(grid);
+        refreshStatIcons();
     } else {
     addRow(QStringLiteral("pokemon"), kPokemonColor, tr("Pokémon"), tr("Cartas de Pokémon"), false);
     addRow(QStringLiteral("basic"), kPokemonColor, tr("Básicos"),
@@ -544,9 +549,10 @@ QWidget *DeckEditorPage::createIconFilterBar(QWidget *parent)
     const vx::domain::Game game = m_contents->game();
     layout->addWidget(new QLabel(game == vx::domain::Game::Magic ? tr("Cor:") : tr("Tipo:"), bar));
     for (const vx::domain::ElementType element : vx::domain::gameElements(game)) {
-        auto *button = makeButton(vx::ui::elementIcon(element), vx::ui::elementName(element),
+        auto *button = makeButton(vx::ui::elementIcon(element, m_images), vx::ui::elementName(element),
                                   QStringLiteral("element%1").arg(int(element)));
         button->setProperty("filterBit", int(vx::domain::elementBit(element)));
+        button->setProperty("element", int(element));
         m_elementButtons.append(button);
         layout->addWidget(button);
     }
@@ -560,9 +566,10 @@ QWidget *DeckEditorPage::createIconFilterBar(QWidget *parent)
 
     layout->addWidget(new QLabel(tr("Carta:"), bar));
     for (const DeckCardProxy::KindFilter kind : DeckCardProxy::kindFilters(game)) {
-        auto *button = makeButton(vx::ui::kindFilterIcon(kind), vx::ui::kindFilterName(kind),
+        auto *button = makeButton(vx::ui::kindFilterIcon(kind, m_images), vx::ui::kindFilterName(kind),
                                   QStringLiteral("kind%1").arg(int(kind)));
         button->setProperty("filterBit", qlonglong(DeckCardProxy::kindBit(kind)));
+        button->setProperty("kind", int(kind));
         m_kindButtons.append(button);
         layout->addWidget(button);
     }
@@ -616,6 +623,33 @@ void DeckEditorPage::setCollectionNewestFirst(bool newest)
     m_orderButton->setIcon(style()->standardIcon(newest ? QStyle::SP_ArrowDown : QStyle::SP_ArrowUp));
     m_orderButton->setToolTip(newest ? tr("Coleções da mais nova para a mais antiga. Clique para inverter.")
                                      : tr("Coleções da mais antiga para a mais nova. Clique para inverter."));
+}
+
+void DeckEditorPage::refreshIconFilters()
+{
+    for (QToolButton *button : std::as_const(m_elementButtons))
+        button->setIcon(vx::ui::elementIcon(static_cast<vx::domain::ElementType>(button->property("element").toInt()),
+                                            m_images));
+    for (QToolButton *button : std::as_const(m_kindButtons))
+        button->setIcon(vx::ui::kindFilterIcon(static_cast<DeckCardProxy::KindFilter>(button->property("kind").toInt()),
+                                               m_images));
+    refreshStatIcons();
+}
+
+void DeckEditorPage::refreshStatIcons()
+{
+    if (m_contents->game() != vx::domain::Game::Magic)
+        return;
+    using Kind = DeckCardProxy::KindFilter;
+    const std::pair<const char *, Kind> rows[] = {
+        {"creatures", Kind::Creature},     {"planeswalkers", Kind::Planeswalker}, {"battles", Kind::Planeswalker},
+        {"instants", Kind::Instant},       {"sorceries", Kind::Sorcery},          {"artifacts", Kind::Artifact},
+        {"enchantments", Kind::Enchantment}, {"lands", Kind::Land}};
+    for (const auto &[key, kind] : rows) {
+        const QList<QWidget *> widgets = m_statRows.value(QString::fromLatin1(key));
+        if (auto *icon = widgets.isEmpty() ? nullptr : qobject_cast<QLabel *>(widgets.first()))
+            icon->setPixmap(vx::ui::kindFilterIcon(kind, m_images).pixmap(14, 14));
+    }
 }
 
 void DeckEditorPage::updateIconFilters()

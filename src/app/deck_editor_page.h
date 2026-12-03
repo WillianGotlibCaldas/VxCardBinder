@@ -84,6 +84,10 @@ private:
     QWidget *createCollectionBar();
     QWidget *createIconFilterBar(QWidget *parent);
     void updateIconFilters(); // botões marcados -> filtros da coleção
+    // Símbolos de Magic baixados: troca o desenho próprio pelo símbolo
+    void refreshIconFilters();
+    // Magic: ícone do tipo de carta nas linhas das estatísticas
+    void refreshStatIcons();
     void setCollectionNewestFirst(bool newest); // ordem da coleção + texto do botão
     void addFromCollection(const QModelIndex &index);
     void step(const QModelIndex &index, int delta);
@@ -127,6 +131,7 @@ private:
     // Filtros por ícone da coleção: tipos elementais e grupos (marcáveis)
     QList<QToolButton *> m_elementButtons;
     QList<QToolButton *> m_kindButtons;
+    vx::ui::ImageCache *m_images = nullptr;
     QToolButton *m_clearFilters = nullptr;
     QToolButton *m_orderButton = nullptr; // mais antigas / mais novas primeiro
     QCheckBox *m_showAll = nullptr;
