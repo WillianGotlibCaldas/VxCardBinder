@@ -66,6 +66,11 @@ target_link_libraries(tst_image_library PRIVATE vx_services)
 vx_add_test(tst_card_list_model ui/tst_card_list_model.cpp)
 target_link_libraries(tst_card_list_model PRIVATE vx_ui)
 
+# Raridade de Magic (símbolo da coleção na cor), separada da do Pokémon
+vx_add_test(tst_magic_rarity ui/tst_magic_rarity.cpp)
+target_link_libraries(tst_magic_rarity PRIVATE vx_ui)
+set_tests_properties(tst_magic_rarity PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # Desenha widgets: roda sem janela visível
 vx_add_test(tst_card_row_delegate ui/tst_card_row_delegate.cpp)
 target_link_libraries(tst_card_row_delegate PRIVATE vx_ui)

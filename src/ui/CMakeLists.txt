@@ -21,6 +21,8 @@ add_library(vx_ui STATIC
     image_cache.cpp
     rarity_symbol.h
     rarity_symbol.cpp
+    magic_rarity.h
+    magic_rarity.cpp
     type_icon.h
     type_icon.cpp
 )

@@ -6,6 +6,7 @@
 #include "sources_page.h"
 #include "storage/catalog_repository.h"
 #include "storage/collection_repository.h"
+#include "storage/deck_repository.h"
 #include "ui/card_delegate.h"
 #include "ui/card_filter_proxy.h"
 #include "ui/card_list_model.h"
@@ -77,6 +78,9 @@ MainWindow::MainWindow(const vx::foundation::LibraryInfo &library,
     resize(1280, 800);
     createMenuBar();
 
+    // Jogo da biblioteca: decide o desenho da raridade das cartas
+    m_model->setGame(decks->game());
+
     // Filtro por coleção (menu lateral) e por posse (barra acima da grade)
     m_proxy->setSourceModel(m_model);
 
@@ -104,6 +108,8 @@ MainWindow::MainWindow(const vx::foundation::LibraryInfo &library,
     m_setTree->setIconSize(QSize(kSetIconSize, kSetIconSize));
     // Símbolo da coleção à esquerda do nome; chega da biblioteca de imagens
     connect(images, &vx::ui::ImageCache::setSymbolReady, this, &MainWindow::refreshSetIcons);
+    // Símbolo da coleção chegou: a raridade das cartas de Magic usa esse símbolo
+    connect(images, &vx::ui::ImageCache::setSymbolReady, m_view->viewport(), qOverload<>(&QWidget::update));
     connect(m_setTree, &QTreeWidget::currentItemChanged, this,
             [this](QTreeWidgetItem *current) { selectSet(current); });
 
@@ -529,8 +535,11 @@ void MainWindow::rebuildSetTree()
     // Lista única de coleções com cartas, da mais recente para a mais antiga
     QTreeWidgetItem *toSelect = previous == vx::ui::CardFilterProxy::kAllSets ? all : nullptr;
     QStringList setOrder;
+    QHash<QString, QString> setSymbols; // raridade de Magic: símbolo da coleção de cada carta
     for (const vx::domain::CardSet &set : m_repository->loadDisplaySets()) {
         setOrder << set.id;
+        if (!set.symbolUrl.isEmpty())
+            setSymbols.insert(set.id, set.symbolUrl);
         auto *item = new QTreeWidgetItem(m_setTree, {set.name, formatReleaseMonth(set.releaseDate)});
         item->setData(0, kSetIdRole, set.id);
         item->setData(0, kSetSymbolRole, set.symbolUrl);
@@ -542,6 +551,7 @@ void MainWindow::rebuildSetTree()
     }
 
     m_proxy->setSetOrder(setOrder);
+    m_model->setSetSymbols(std::move(setSymbols));
 
     // Mantém a coleção aberta; na primeira vez, a mais recente (logo abaixo de "Todas")
     if (!toSelect)

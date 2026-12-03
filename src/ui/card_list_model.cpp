@@ -60,6 +60,10 @@ QVariant CardListModel::data(const QModelIndex &index, int role) const
         return formatNumber(entry.card.localId, entry.setOfficialCount);
     case RarityRole:
         return entry.card.rarity;
+    case GameRole:
+        return int(m_game);
+    case SetSymbolRole:
+        return m_setSymbols.value(entry.card.setId);
     case ImageUrlRole:
         return entry.card.imageUrl;
     case DetailsLoadedRole:

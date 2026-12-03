@@ -1,6 +1,7 @@
 #pragma once
 
 #include "domain/catalog.h"
+#include "domain/deck.h"
 
 #include <QAbstractListModel>
 #include <QHash>
@@ -29,6 +30,8 @@ public:
         VariantRole,    // domain::CardVariant da linha
         VariantTagRole, // "B", "F", "RF" ou vazio
         QuantityRole,   // quantas cópias o usuário tem deste acabamento (editável)
+        GameRole,       // int(domain::Game) da biblioteca: decide o desenho da raridade
+        SetSymbolRole,  // URL do símbolo da coleção da carta (raridade de Magic)
     };
 
     static constexpr int kMaxQuantity = 999;
@@ -41,6 +44,11 @@ public:
     bool setData(const QModelIndex &index, const QVariant &value, int role) override;
 
     void setEntries(QList<domain::CatalogEntry> entries);
+    // Jogo da biblioteca (Pokémon por padrão) e símbolo de cada coleção
+    // (id -> URL), usados no desenho da raridade
+    void setGame(domain::Game game) { m_game = game; }
+    domain::Game game() const { return m_game; }
+    void setSetSymbols(QHash<QString, QString> symbols) { m_setSymbols = std::move(symbols); }
     // Coleção do usuário, carregada do banco. Só emite quantityChanged ao
     // mover a quantidade de uma carta cujas variantes passaram a ser conhecidas.
     void setQuantities(domain::OwnedQuantities quantities);
@@ -86,6 +94,8 @@ private:
     domain::OwnedQuantities m_quantities;
 
     QList<domain::CatalogEntry> m_entries;
+    domain::Game m_game = domain::Game::Pokemon;
+    QHash<QString, QString> m_setSymbols; // id da coleção -> URL do símbolo
     QList<Row> m_rows;
     QList<int> m_firstRow; // primeira linha de cada carta
     QHash<QString, int> m_entryByKey; // idioma/id

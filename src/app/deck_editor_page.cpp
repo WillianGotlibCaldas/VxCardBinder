@@ -634,6 +634,11 @@ void DeckEditorPage::refreshIconFilters()
         button->setIcon(vx::ui::kindFilterIcon(static_cast<DeckCardProxy::KindFilter>(button->property("kind").toInt()),
                                                m_images));
     refreshStatIcons();
+    // Raridade de Magic usa o símbolo da coleção: redesenha as grades
+    for (QListView *view : {m_deckView, m_collectionView}) {
+        if (view)
+            view->viewport()->update();
+    }
 }
 
 void DeckEditorPage::refreshStatIcons()
