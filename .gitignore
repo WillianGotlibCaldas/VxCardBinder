@@ -433,3 +433,7 @@ CMakeUserPresets.json
 CMakeLists.txt.user*
 .qtcreator/
 *.qm
+
+# --- Instalador (ci/win/create_installer.cmd) ---
+ci/win/installer_contents/
+ci/win/Output/

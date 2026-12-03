@@ -1,0 +1,3 @@
+// Icone do executavel (Explorer, barra de tarefas e janela; o Qt usa
+// IDI_ICON1 como icone padrao das janelas no Windows)
+IDI_ICON1 ICON "VxCardBinder.ico"

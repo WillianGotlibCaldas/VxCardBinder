@@ -147,7 +147,7 @@ Separar `APPDATA` (dados do usuário, importantes) de `LOCALAPPDATA` (cache, pod
 | Qt Test + CTest | Testes |
 | clang-format | Formatação |
 | windeployqt | Juntar DLLs do Qt para distribuição |
-| Inno Setup ou WiX | Instalador (a decidir) |
+| Inno Setup 6 | Instalador (`ci/win/create_installer.cmd`) |
 | GitHub Actions | CI (formatação, build, testes) |
 | Log | `QLoggingCategory` do próprio Qt, gravando em arquivo (sem biblioteca extra) |
 

@@ -12,6 +12,7 @@ qt_add_executable(VxCardBinder WIN32
     deck_editor_page.cpp
     sources_page.h
     sources_page.cpp
+    VxCardBinder.rc
 )
 
 target_compile_definitions(VxCardBinder PRIVATE

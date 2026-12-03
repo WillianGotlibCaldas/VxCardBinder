@@ -22,6 +22,24 @@ Catálogo e fichário virtual de cartas colecionáveis (TCG: Pokémon, Magic, Yu
 | Testes | Qt Test + CTest |
 | Plataforma | Windows x64 |
 
+## Instalador (Windows)
+
+Requisitos: Qt 6.12 (MSVC 2022 64-bit) em `C:\Qt`, Visual Studio com MSVC e
+[Inno Setup 6](https://jrsoftware.org/isdl.php).
+
+```bat
+ci\win\create_installer.cmd [numero_do_build]
+```
+
+O script compila o preset `release`, junta o Qt com o `windeployqt`, inclui o
+Visual C++ Redistributable e gera `ci\win\Output\VxCardBinder-v<versão>.<build>-win64.exe`.
+A versão vem do arquivo [VERSION](VERSION). O instalador fica em português e
+inglês, cria atalho no Menu Iniciar (e, se escolhido, na Área de Trabalho),
+substitui uma versão anterior e nunca apaga a coleção, os decks ou as imagens
+do usuário (`%APPDATA%\VxCardBinder` e `%LOCALAPPDATA%\VxCardBinder`).
+
+O ícone (`src/app/VxCardBinder.ico`) é gerado por `ci\win\gerar_icone.ps1`.
+
 ## Documentação
 
 - [Estrutura inicial (proposta)](docs/estrutura-inicial.md): domínio, camadas, pastas e ordem de implementação.
