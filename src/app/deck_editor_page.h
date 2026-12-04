@@ -53,6 +53,12 @@ public:
     // `created`: deck novo; o nome fica selecionado para digitar
     void openDeck(qint64 deckId, bool created);
 
+    // Tipos das cartas (categoria, estágio, legalidade...), lidos do JSON de
+    // todas as cartas pela thread de leitura (CatalogLoader). Depois da
+    // primeira chamada, abrir um deck não lê mais a base na thread da janela
+    // (segundos em Magic). Sem chamada (testes), openDeck lê na hora.
+    void setCardTypes(const vx::domain::DeckCardTypes &types);
+
     bool hasUnsavedChanges() const { return m_dirty; }
     // Grava nome e cartas; false se der erro (as alterações continuam pendentes)
     bool save();
@@ -84,6 +90,10 @@ private:
     QWidget *createCollectionBar();
     QWidget *createIconFilterBar(QWidget *parent);
     void updateIconFilters(); // botões marcados -> filtros da coleção
+    // Símbolos de Magic baixados: troca o desenho próprio pelo símbolo
+    void refreshIconFilters();
+    // Magic: ícone do tipo de carta nas linhas das estatísticas
+    void refreshStatIcons();
     void setCollectionNewestFirst(bool newest); // ordem da coleção + texto do botão
     void addFromCollection(const QModelIndex &index);
     void step(const QModelIndex &index, int delta);
@@ -100,6 +110,9 @@ private:
     vx::ui::DeckCardProxy *m_collectionProxy;
     qint64 m_deckId = 0;
     bool m_dirty = false; // nome ou cartas mudaram e ainda não foram salvos
+    // Tipos vindos da thread de leitura (setCardTypes)
+    vx::domain::DeckCardTypes m_cardTypes;
+    bool m_cardTypesFromLoader = false;
     QString m_savedName;
     std::function<LeaveChoice()> m_leavePrompt;
 
@@ -127,6 +140,7 @@ private:
     // Filtros por ícone da coleção: tipos elementais e grupos (marcáveis)
     QList<QToolButton *> m_elementButtons;
     QList<QToolButton *> m_kindButtons;
+    vx::ui::ImageCache *m_images = nullptr;
     QToolButton *m_clearFilters = nullptr;
     QToolButton *m_orderButton = nullptr; // mais antigas / mais novas primeiro
     QCheckBox *m_showAll = nullptr;

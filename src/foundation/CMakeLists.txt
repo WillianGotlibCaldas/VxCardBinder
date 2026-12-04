@@ -5,6 +5,8 @@ add_library(vx_foundation STATIC
     app_paths.cpp
     crash_log.h
     crash_log.cpp
+    libraries.h
+    libraries.cpp
 )
 target_include_directories(vx_foundation PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(vx_foundation PUBLIC Qt6::Core)

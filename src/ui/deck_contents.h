@@ -36,6 +36,11 @@ public:
     void setFormat(domain::DeckFormat format);
     domain::DeckFormat format() const { return m_format; }
 
+    // Jogo do deck (Pokémon por padrão): com o formato, decide as regras
+    void setGame(domain::Game game);
+    domain::Game game() const { return m_game; }
+    domain::DeckRules rules() const { return domain::deckRules(m_game, m_format); }
+
     // `available`: cópias da coleção ainda fora do deck; < 0 = sem limite
     domain::DeckAddCheck checkAdd(const QString &cardId, const QString &name, int available) const;
     // +1 cópia, se as regras deixarem
@@ -52,12 +57,14 @@ signals:
 private:
     domain::DeckCardTypes m_types;
     domain::DeckFormat m_format = domain::DeckFormat::Standard;
+    domain::Game m_game = domain::Game::Pokemon;
     domain::DeckQuantities m_cards;
     QStringList m_order;
     QHash<QString, QString> m_names; // ownedKey -> nome
 };
 
 // Texto curto para o motivo de uma carta não poder entrar no deck
-QString deckAddCheckMessage(domain::DeckAddCheck check, const QString &cardName);
+QString deckAddCheckMessage(domain::DeckAddCheck check, const QString &cardName,
+                            const domain::DeckRules &rules = domain::DeckRules{});
 
 } // namespace vx::ui

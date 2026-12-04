@@ -1,12 +1,14 @@
 #include "main_window.h"
 
+#include "catalog_loader.h"
 #include "deck_editor_page.h"
 #include "deck_list_page.h"
+#include "help_dialogs.h"
 #include "main_menu.h"
 #include "sources_page.h"
-#include "services/catalog_sync_service.h"
 #include "storage/catalog_repository.h"
 #include "storage/collection_repository.h"
+#include "storage/deck_repository.h"
 #include "ui/card_delegate.h"
 #include "ui/card_filter_proxy.h"
 #include "ui/card_list_model.h"
@@ -14,6 +16,7 @@
 #include "ui/image_cache.h"
 
 #include <QAbstractButton>
+#include <QActionGroup>
 #include <QButtonGroup>
 #include <QCloseEvent>
 #include <QDate>
@@ -23,6 +26,8 @@
 #include <QIcon>
 #include <QLabel>
 #include <QListView>
+#include <QMenu>
+#include <QMenuBar>
 #include <QPainter>
 #include <QPushButton>
 #include <QSet>
@@ -30,9 +35,10 @@
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QTimer>
-#include <QToolBar>
+#include <QKeySequence>
 #include <QToolButton>
 #include <QTreeWidget>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <tuple>
@@ -45,22 +51,25 @@ constexpr int kSetIconSize = 20;
 
 } // namespace
 
-MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
+MainWindow::MainWindow(const vx::foundation::LibraryInfo &library,
+                       vx::storage::CatalogRepository *repository,
                        vx::storage::CollectionRepository *collection,
                        vx::storage::DeckRepository *decks,
-                       vx::services::CatalogSyncService *sync,
+                       bool hasSources,
                        vx::ui::ImageCache *images,
-                       vx::storage::ImageRepository *imageRecords,
+                       CatalogLoader *loader,
                        QWidget *parent)
     : QMainWindow(parent)
+    , m_library(library)
+    , m_loader(loader)
+    , m_hasSources(hasSources)
     , m_repository(repository)
     , m_collection(collection)
     , m_images(images)
     , m_pages(new QStackedWidget(this))
-    , m_mainMenu(new MainMenu(this))
+    , m_mainMenu(new MainMenu(library, this))
     , m_collectionPage(new QSplitter(Qt::Horizontal, this))
-    , m_sourcesPage(new SourcesPage(repository, imageRecords, this))
-    , m_navigationBar(nullptr)
+    , m_sourcesPage(new SourcesPage(hasSources, this))
     , m_model(new vx::ui::CardListModel(this))
     , m_proxy(new vx::ui::CardFilterProxy(this))
     , m_setTree(new QTreeWidget(this))
@@ -68,8 +77,12 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     , m_countLabel(new QLabel(this))
     , m_priorityTimer(new QTimer(this))
 {
-    setWindowTitle(QStringLiteral("VxCardBinder"));
+    setWindowTitle(QStringLiteral("VxCardBinder — %1").arg(m_library.name));
     resize(1280, 800);
+    createMenuBar();
+
+    // Jogo da biblioteca: decide o desenho da raridade das cartas
+    m_model->setGame(decks->game());
 
     // Filtro por coleção (menu lateral) e por posse (barra acima da grade)
     m_proxy->setSourceModel(m_model);
@@ -77,12 +90,6 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     // Coleção do usuário: carrega do banco e salva a cada +/-
     m_model->setQuantities(m_collection->loadQuantities());
     connect(m_model, &vx::ui::CardListModel::quantityChanged, this, &MainWindow::saveQuantity);
-
-    // Navegação: volta ao menu principal a partir de qualquer área
-    m_navigationBar = addToolBar(tr("Navegação"));
-    m_navigationBar->setMovable(false);
-    m_navigationBar->addAction(tr("Menu principal"), this, &MainWindow::showMainMenu);
-    m_navigationBar->addAction(tr("Fontes de dados"), this, &MainWindow::showSources);
 
     // Menu lateral: lista única de coleções, com mês/ano de lançamento
     m_setTree->setColumnCount(2);
@@ -96,7 +103,9 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     m_setTree->setMinimumWidth(240);
     m_setTree->setIconSize(QSize(kSetIconSize, kSetIconSize));
     // Símbolo da coleção à esquerda do nome; chega da biblioteca de imagens
-    connect(images, &vx::ui::ImageCache::setSymbolReady, this, &MainWindow::refreshSetIcons);
+    connect(images, &vx::ui::ImageCache::setSymbolsReady, this, &MainWindow::refreshSetIcons);
+    // Símbolo da coleção chegou: a raridade das cartas de Magic usa esse símbolo
+    connect(images, &vx::ui::ImageCache::setSymbolReady, m_view->viewport(), qOverload<>(&QWidget::update));
     connect(m_setTree, &QTreeWidget::currentItemChanged, this,
             [this](QTreeWidgetItem *current) { selectSet(current); });
 
@@ -148,14 +157,11 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     connect(m_mainMenu, &MainMenu::collectionRequested, this, &MainWindow::showCollection);
     connect(m_mainMenu, &MainMenu::deckRequested, this, &MainWindow::showDeck);
     connect(m_mainMenu, &MainMenu::sourcesRequested, this, &MainWindow::showSources);
+    connect(m_mainMenu, &MainMenu::homeRequested, this, &MainWindow::homeRequested);
 
     statusBar()->addPermanentWidget(m_countLabel);
 
     connect(images, &vx::ui::ImageCache::imageReady, m_model, &vx::ui::CardListModel::notifyImageReady);
-    connect(sync, &vx::services::CatalogSyncService::catalogChanged, this, &MainWindow::reloadCatalog);
-    connect(sync, &vx::services::CatalogSyncService::raritiesUpdated, m_model, &vx::ui::CardListModel::applyRarity);
-    connect(sync, &vx::services::CatalogSyncService::raritiesChecked, m_model, &vx::ui::CardListModel::markRaritiesChecked);
-    connect(sync, &vx::services::CatalogSyncService::statusChanged, this, &MainWindow::showStatus);
 
     // Linhas entram e saem quando as variantes chegam: atualiza o contador
     connect(m_proxy, &QAbstractItemModel::rowsInserted, this, &MainWindow::updateCount);
@@ -167,7 +173,18 @@ MainWindow::MainWindow(vx::storage::CatalogRepository *repository,
     m_priorityTimer->setInterval(300);
     connect(m_priorityTimer, &QTimer::timeout, this, &MainWindow::emitPriorityCards);
 
-    reloadCatalog();
+    if (m_loader) {
+        connect(m_loader, &CatalogLoader::loaded, this, &MainWindow::applyCatalog);
+        connect(m_loader, &CatalogLoader::cardTypesLoaded, m_deckEditorPage, &DeckEditorPage::setCardTypes);
+        // Até os tipos chegarem, um deck aberto mostra tipos desconhecidos em
+        // vez de ler a base inteira na thread da janela
+        m_deckEditorPage->setCardTypes({});
+        connect(m_loader, &CatalogLoader::failed, this, &MainWindow::showStatus);
+        if (m_loader->isFirstLoadPending())
+            showStatus(tr("Carregando o catálogo..."));
+    } else {
+        reloadCatalog();
+    }
     setCollectionEditing(false);
     showMainMenu();
 }
@@ -230,20 +247,18 @@ void MainWindow::setCollectionEditing(bool editing)
 void MainWindow::updateSetVisibility()
 {
     // Coleções em que o usuário tem ao menos uma carta
-    QSet<QString> owned;
-    if (!m_editingCollection) {
-        for (int row = 0; row < m_model->rowCount(); ++row) {
-            const QModelIndex index = m_model->index(row, 0);
-            if (index.data(vx::ui::CardListModel::QuantityRole).toInt() > 0)
-                owned.insert(index.data(vx::ui::CardListModel::SetKeyRole).toString());
-        }
-    }
+    const QSet<QString> owned = m_editingCollection ? QSet<QString>() : m_model->ownedSetIds();
 
-    // "Todas" (primeiro item) fica sempre à vista
+    // "Todas" (primeiro item) fica sempre à vista. Só mexe no que muda: cada
+    // setHidden refaz o leiaute do menu (milhares de coleções em Magic)
+    m_setTree->setUpdatesEnabled(false);
     for (int i = 1; i < m_setTree->topLevelItemCount(); ++i) {
         QTreeWidgetItem *item = m_setTree->topLevelItem(i);
-        item->setHidden(!m_editingCollection && !owned.contains(item->data(0, kSetIdRole).toString()));
+        const bool hidden = !m_editingCollection && !owned.contains(item->data(0, kSetIdRole).toString());
+        if (item->isHidden() != hidden)
+            item->setHidden(hidden);
     }
+    m_setTree->setUpdatesEnabled(true);
 
     // Coleção aberta sumiu do menu: mostra "Todas"
     QTreeWidgetItem *current = m_setTree->currentItem();
@@ -285,8 +300,69 @@ void MainWindow::closeEvent(QCloseEvent *event)
     QMainWindow::closeEvent(event);
 }
 
+void MainWindow::createMenuBar()
+{
+    // Arquivo: início, troca de biblioteca e sair
+    QMenu *fileMenu = menuBar()->addMenu(tr("&Arquivo"));
+    // Início: fecha a biblioteca e volta à escolha do cardgame
+    QAction *home = fileMenu->addAction(tr("&Início"), this, &MainWindow::homeRequested);
+    home->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Home));
+    // Biblioteca: uma opção por cardgame, marcada a aberta
+    QMenu *libraryMenu = fileMenu->addMenu(tr("&Biblioteca"));
+    auto *group = new QActionGroup(this);
+    group->setExclusive(true);
+    for (const vx::foundation::LibraryInfo &info : vx::foundation::libraries()) {
+        QAction *action = libraryMenu->addAction(info.name);
+        action->setCheckable(true);
+        action->setChecked(info.id == m_library.id);
+        action->setData(info.id);
+        group->addAction(action);
+    }
+    connect(group, &QActionGroup::triggered, this, [this, group](QAction *action) {
+        const QString id = action->data().toString();
+        // A marca volta para a biblioteca desta janela; se a troca acontecer,
+        // a nova janela já abre com a escolhida marcada
+        for (QAction *each : group->actions())
+            each->setChecked(each->data().toString() == m_library.id);
+        if (id != m_library.id)
+            emit libraryRequested(id);
+    });
+    fileMenu->addSeparator();
+    QAction *quit = fileMenu->addAction(tr("&Sair"), this, &QWidget::close);
+    quit->setShortcut(QKeySequence::Quit);
+
+    // Exibir: as áreas da biblioteca (antes na barra "Navegação")
+    QMenu *viewMenu = menuBar()->addMenu(tr("&Exibir"));
+    viewMenu->addAction(tr("&Menu principal"), QKeySequence(Qt::CTRL | Qt::Key_0), this, &MainWindow::showMainMenu);
+    viewMenu->addSeparator();
+    viewMenu->addAction(tr("Minha &coleção"), QKeySequence(Qt::CTRL | Qt::Key_1), this, &MainWindow::showCollection);
+    viewMenu->addAction(tr("&Editar coleção"), QKeySequence(Qt::CTRL | Qt::Key_2), this, &MainWindow::showLibrary);
+    viewMenu->addAction(tr("&Decks"), QKeySequence(Qt::CTRL | Qt::Key_3), this, &MainWindow::showDeck);
+
+    // Catálogo: de onde vêm os dados e a atualização (outro programa, com
+    // janela própria de progresso)
+    QMenu *catalogMenu = menuBar()->addMenu(tr("&Catálogo"));
+    m_sourcesAction = catalogMenu->addAction(tr("&Fontes de dados"), this, &MainWindow::showSources);
+    m_sourcesAction->setVisible(m_hasSources);
+    QAction *update = catalogMenu->addAction(tr("&Atualizar agora"), this, &MainWindow::updateRequested);
+    update->setShortcut(QKeySequence::Refresh);
+    update->setVisible(m_hasSources);
+    catalogMenu->addSeparator();
+    catalogMenu->addAction(tr("&Progresso da atualização..."), this, &MainWindow::updaterProgressRequested);
+
+    // Ajuda: novidades da versão e sobre o programa
+    QMenu *helpMenu = menuBar()->addMenu(tr("A&juda"));
+    helpMenu->addAction(tr("&Novidades..."), this, [this] { WhatsNewDialog::showFor(this); });
+    helpMenu->addSeparator();
+    helpMenu->addAction(tr("&Sobre o VxCardBinder..."), this, [this] { showAboutDialog(this); });
+}
+
 void MainWindow::showSources()
 {
+    if (!m_hasSources) {
+        showStatus(tr("A biblioteca %1 ainda não tem fontes de dados.").arg(m_library.name));
+        return;
+    }
     if (!leaveDeckEditor())
         return;
     m_sourcesPage->refresh(); // números do momento
@@ -297,7 +373,6 @@ void MainWindow::showSources()
 void MainWindow::updateNavigation()
 {
     QWidget *current = m_pages->currentWidget();
-    m_navigationBar->setVisible(current != m_mainMenu);
     m_countLabel->setVisible(current == m_collectionPage);
 }
 
@@ -469,14 +544,38 @@ void MainWindow::emitPriorityCards()
 
 void MainWindow::reloadCatalog()
 {
-    m_model->setEntries(m_repository->loadCatalog());
-    rebuildSetTree();
+    // Com leitor: a consulta roda na thread dele e o resultado chega em
+    // applyCatalog. Sem leitor (testes), lê aqui mesmo.
+    if (m_loader) {
+        m_loader->requestLoad();
+        return;
+    }
+    const QList<vx::domain::CatalogEntry> entries = m_repository->loadCatalog();
+    applyCatalog(entries, m_repository->loadDisplaySets(), vx::ui::CardListModel::buildIndex(entries));
+}
+
+void MainWindow::applyCatalog(const QList<vx::domain::CatalogEntry> &entries,
+                              const QList<vx::domain::CardSet> &sets, const vx::ui::CatalogIndex &index)
+{
+    m_model->setEntries(entries, index);
+    // Menu lateral só é refeito quando as coleções mudam
+    QStringList signature;
+    signature.reserve(sets.size());
+    for (const vx::domain::CardSet &set : sets)
+        signature << set.id + u'\x1f' + set.name + u'\x1f' + set.serieName + u'\x1f' + set.releaseDate
+                         + u'\x1f' + set.symbolUrl;
+    if (signature != m_setTreeSignature) {
+        m_setTreeSignature = std::move(signature);
+        rebuildSetTree(sets);
+    }
     updateSetVisibility();
     updateCount();
     schedulePriorityCards();
+    if (statusBar()->currentMessage() == tr("Carregando o catálogo..."))
+        statusBar()->clearMessage();
 }
 
-void MainWindow::rebuildSetTree()
+void MainWindow::rebuildSetTree(const QList<vx::domain::CardSet> &sets)
 {
     const QString previous = m_proxy->setId();
 
@@ -495,8 +594,11 @@ void MainWindow::rebuildSetTree()
     // Lista única de coleções com cartas, da mais recente para a mais antiga
     QTreeWidgetItem *toSelect = previous == vx::ui::CardFilterProxy::kAllSets ? all : nullptr;
     QStringList setOrder;
-    for (const vx::domain::CardSet &set : m_repository->loadDisplaySets()) {
+    QHash<QString, QString> setSymbols; // raridade de Magic: símbolo da coleção de cada carta
+    for (const vx::domain::CardSet &set : sets) {
         setOrder << set.id;
+        if (!set.symbolUrl.isEmpty())
+            setSymbols.insert(set.id, set.symbolUrl);
         auto *item = new QTreeWidgetItem(m_setTree, {set.name, formatReleaseMonth(set.releaseDate)});
         item->setData(0, kSetIdRole, set.id);
         item->setData(0, kSetSymbolRole, set.symbolUrl);
@@ -508,6 +610,7 @@ void MainWindow::rebuildSetTree()
     }
 
     m_proxy->setSetOrder(setOrder);
+    m_model->setSetSymbols(std::move(setSymbols));
 
     // Mantém a coleção aberta; na primeira vez, a mais recente (logo abaixo de "Todas")
     if (!toSelect)
@@ -528,7 +631,14 @@ void MainWindow::applySetIcon(QTreeWidgetItem *item)
     QPixmap icon(kSetIconSize, kSetIconSize);
     icon.fill(Qt::transparent);
     const QString symbolUrl = item->data(0, kSetSymbolRole).toString();
-    const QPixmap symbol = symbolUrl.isEmpty() ? QPixmap() : m_images->setSymbol(symbolUrl);
+    QPixmap symbol = symbolUrl.isEmpty() ? QPixmap() : m_images->setSymbol(symbolUrl);
+    if (!symbol.isNull() && QUrl(symbolUrl).path().endsWith(QLatin1String(".svg"))) {
+        // Símbolo em SVG sem cor (Magic, Scryfall): pinta com a cor do texto,
+        // para aparecer no tema claro e no escuro
+        QPainter tint(&symbol);
+        tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        tint.fillRect(symbol.rect(), m_setTree->palette().color(QPalette::Text));
+    }
     if (!symbol.isNull()) {
         const QPixmap scaled = symbol.scaled(icon.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
         QPainter painter(&icon);
@@ -537,11 +647,13 @@ void MainWindow::applySetIcon(QTreeWidgetItem *item)
     item->setIcon(0, QIcon(icon));
 }
 
-void MainWindow::refreshSetIcons(const QString &symbolUrl)
+void MainWindow::refreshSetIcons(const QStringList &symbolUrls)
 {
+    // Uma passada pelo menu para o lote inteiro de símbolos
+    const QSet<QString> ready(symbolUrls.cbegin(), symbolUrls.cend());
     for (int i = 0; i < m_setTree->topLevelItemCount(); ++i) {
         QTreeWidgetItem *item = m_setTree->topLevelItem(i);
-        if (item->data(0, kSetSymbolRole).toString() == symbolUrl)
+        if (ready.contains(item->data(0, kSetSymbolRole).toString()))
             applySetIcon(item);
     }
 }

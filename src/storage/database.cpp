@@ -25,6 +25,8 @@ const QStringList kMigrations = {
     QStringLiteral(":/vx/storage/migrations/012_deck_favorito.sql"),
     QStringLiteral(":/vx/storage/migrations/013_formato_do_deck.sql"),
     QStringLiteral(":/vx/storage/migrations/014_cores_do_deck.sql"),
+    QStringLiteral(":/vx/storage/migrations/015_variantes_calculadas.sql"),
+    QStringLiteral(":/vx/storage/migrations/016_indice_variantes.sql"),
 };
 
 void setError(QString *error, const QString &message)
@@ -33,7 +35,8 @@ void setError(QString *error, const QString &message)
         *error = message;
 }
 
-// Divide o script em comandos. Basta para nossas migrações (sem triggers).
+// Divide o script em comandos. Basta para nossas migrações: o corpo de um
+// CREATE TRIGGER (BEGIN ... END) fica inteiro num comando só.
 QStringList splitStatements(const QString &script)
 {
     QStringList lines;
@@ -43,10 +46,21 @@ QStringList splitStatements(const QString &script)
     }
 
     QStringList statements;
+    QString trigger;
     for (const QString &part : lines.join(u'\n').split(u';')) {
         const QString statement = part.trimmed();
-        if (!statement.isEmpty())
-            statements << statement;
+        if (statement.isEmpty())
+            continue;
+        if (!trigger.isEmpty() || statement.startsWith(QStringLiteral("CREATE TRIGGER"), Qt::CaseInsensitive)) {
+            trigger += statement + u';';
+            if (statement.endsWith(QStringLiteral("END"), Qt::CaseInsensitive)) {
+                trigger.chop(1);
+                statements << trigger;
+                trigger.clear();
+            }
+            continue;
+        }
+        statements << statement;
     }
     return statements;
 }
@@ -78,16 +92,31 @@ bool Database::open(const QString &filePath, QString *error)
         // Escopo próprio: um comando ainda aberto impediria o commit da migração.
         QSqlQuery query(db);
         query.exec(QStringLiteral("PRAGMA journal_mode = WAL"));
+        // Com WAL, NORMAL não arrisca a base (só a última transação numa queda
+        // de energia) e evita um fsync por commit: gravações bem mais rápidas
+        query.exec(QStringLiteral("PRAGMA synchronous = NORMAL"));
+        // Ordenações e tabelas temporárias da leitura do catálogo em memória;
+        // cache de páginas maior (64 MB) para bases de centenas de MB
+        query.exec(QStringLiteral("PRAGMA temp_store = MEMORY"));
+        query.exec(QStringLiteral("PRAGMA cache_size = -65536"));
+        // Outro processo (o atualizador) gravando: espera em vez de falhar
+        query.exec(QStringLiteral("PRAGMA busy_timeout = 10000"));
         query.finish();
     }
 
     // Migrações que recriam tabelas exigem chaves estrangeiras desligadas
     // (só tem efeito fora de transação). A integridade é conferida no fim.
     QSqlQuery(db).exec(QStringLiteral("PRAGMA foreign_keys = OFF"));
+    const int versionBefore = schemaVersion();
     const bool migrated = migrate(error);
     QSqlQuery(db).exec(QStringLiteral("PRAGMA foreign_keys = ON"));
     if (!migrated)
         return false;
+    // Com as chaves ligadas nenhuma gravação quebra referências; só uma
+    // migração (chaves desligadas) pode. A conferência varre a base inteira
+    // (centenas de ms nas grandes): só depois de migrar.
+    if (schemaVersion() == versionBefore)
+        return true;
 
     QSqlQuery check(db);
     if (check.exec(QStringLiteral("PRAGMA foreign_key_check")) && check.next()) {

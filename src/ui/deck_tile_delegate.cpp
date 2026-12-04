@@ -237,9 +237,13 @@ void DeckTileDelegate::paintDeckTile(QPainter *painter, const QStyleOptionViewIt
                       nameMetrics.elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight,
                                              static_cast<int>(nameRect.width())));
 
-    const bool complete = count == domain::kDeckSize;
+    const QVariant sizeData = index.data(DeckSizeRole);
+    const int deckSize = sizeData.isValid() ? sizeData.toInt() : domain::kDeckSize;
+    const QVariant exactData = index.data(ExactSizeRole);
+    const bool exact = exactData.isValid() ? exactData.toBool() : true;
+    const bool complete = exact ? count == deckSize : count >= deckSize;
     const QRectF countRect(cover.left(), nameRect.bottom() + 6, cover.width(), option.fontMetrics.height() + 6);
-    const QString countText = tr("%1/%2 cartas").arg(count).arg(domain::kDeckSize);
+    const QString countText = exact ? tr("%1/%2 cartas").arg(count).arg(deckSize) : tr("%1 cartas").arg(count);
     const qreal pillWidth = option.fontMetrics.horizontalAdvance(countText) + 20;
     const QRectF pill(countRect.center().x() - pillWidth / 2, countRect.top(), pillWidth, countRect.height());
     painter->setPen(Qt::NoPen);

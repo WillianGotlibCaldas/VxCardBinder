@@ -22,7 +22,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Widgets Sql Network Test)
+find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Widgets Sql Network Svg Test)
 qt_standard_project_setup()
 
 # Executáveis ficam juntos em build/<preset>/bin
@@ -46,6 +46,7 @@ add_subdirectory(src/catalog_sources)
 add_subdirectory(src/services)
 add_subdirectory(src/ui)
 add_subdirectory(src/app)
+add_subdirectory(src/updater)
 
 enable_testing()
 add_subdirectory(tests)

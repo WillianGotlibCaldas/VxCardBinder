@@ -1,29 +1,59 @@
-#include "main_window.h"
-#include "sources_page.h"
+#include "help_dialogs.h"
+#include "home_window.h"
+#include "library_session.h"
 
-#include "catalog_sources/pocket_database_client.h"
-#include "catalog_sources/pokemon_tcg_data_client.h"
-#include "catalog_sources/tcgdex_client.h"
 #include "foundation/app_paths.h"
 #include "foundation/crash_log.h"
-#include "services/card_detail_collector.h"
-#include "services/catalog_sync_service.h"
+#include "foundation/libraries.h"
 #include "services/image_library.h"
-#include "services/pocket_database_import_service.h"
-#include "services/pocket_image_pack_service.h"
-#include "services/pokemon_tcg_image_service.h"
-#include "storage/catalog_repository.h"
-#include "storage/collection_repository.h"
-#include "storage/database.h"
-#include "storage/deck_repository.h"
-#include "storage/image_repository.h"
-#include "ui/card_list_model.h"
-#include "ui/image_cache.h"
 
 #include <QApplication>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QIcon>
 #include <QMessageBox>
-#include <QNetworkAccessManager>
 #include <QTimer>
+
+namespace {
+
+// Diagnóstico de travadas da janela: um timer curto na thread da janela; se
+// ele atrasa, algo segurou a thread. Desligado sem a variável de ambiente.
+class StallWatch
+{
+public:
+    explicit StallWatch(const QString &logPath)
+    {
+        if (logPath.isEmpty())
+            return;
+        m_log.setFileName(logPath);
+        if (!m_log.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
+            return;
+        m_clock.start();
+        m_last = 0;
+        m_timer.setTimerType(Qt::PreciseTimer);
+        m_timer.setInterval(kTickMs);
+        QObject::connect(&m_timer, &QTimer::timeout, [this] {
+            const qint64 now = m_clock.elapsed();
+            const qint64 gap = now - m_last - kTickMs;
+            if (gap >= kStallMs) {
+                m_log.write(QStringLiteral("%1 stall %2ms\n").arg(now).arg(gap).toUtf8());
+                m_log.flush();
+            }
+            m_last = now;
+        });
+        m_timer.start();
+    }
+
+private:
+    static constexpr int kTickMs = 10;
+    static constexpr int kStallMs = 50;
+    QFile m_log;
+    QElapsedTimer m_clock;
+    QTimer m_timer;
+    qint64 m_last = 0;
+};
+
+} // namespace
 
 int main(int argc, char *argv[])
 {
@@ -35,102 +65,45 @@ int main(int argc, char *argv[])
     QApplication::setApplicationName(QStringLiteral("VxCardBinder"));
     QApplication::setOrganizationName(QStringLiteral("VxCardBinder"));
     QApplication::setApplicationVersion(QStringLiteral(VXCARDBINDER_VERSION));
+    // Ícone de todas as janelas (o do executável vem de VxCardBinder.rc)
+    QApplication::setWindowIcon(QIcon(QStringLiteral(":/vx/branding/app_icon.png")));
 
-    vx::storage::Database database;
+    // Antes das bibliotecas por jogo tudo era Pokémon e ficava na raiz:
+    // leva base, imagens e downloads para a pasta da biblioteca Pokémon.
+    const QString legacyId = vx::foundation::legacyLibraryId();
     QString error;
-    if (!database.open(vx::foundation::databaseFilePath(), &error)) {
+    if (!vx::foundation::migrateLegacyLayout(legacyId, &error)) {
         QMessageBox::critical(nullptr, QStringLiteral("VxCardBinder"), error);
         return 1;
     }
-
-    QNetworkAccessManager network;
-    // Regra R1 (docs/regras-catalogo.md): português primeiro, inglês como reserva.
-    //   pt-br       : TCGdex, TCG Pocket (com imagens)
-    //   pt-pocketdb : base comunitária do TCG Pocket (nomes em português; imagens
-    //                 em inglês do pacote da versão, só quando nenhuma outra existe)
-    //   pt          : TCGdex, TCG físico
-    //   en          : TCGdex, cartas, coleções e imagens que faltam
-    const QString pocketDbLanguage = QStringLiteral("pt-pocketdb");
-    const QStringList tcgdexLanguages = {QStringLiteral("pt-br"), QStringLiteral("pt"), QStringLiteral("en")};
-    const QStringList languagePriority = {QStringLiteral("pt-br"), pocketDbLanguage, QStringLiteral("pt"),
-                                          QStringLiteral("en")};
-
-    vx::storage::CatalogRepository repository(database.connection());
-    repository.setLanguagePriority(languagePriority);
-    // TCG Pocket é digital: só existe a versão básica (B)
-    repository.setNormalOnlyLanguages({pocketDbLanguage});
-    vx::storage::ImageRepository imageRepository(database.connection());
-    // Coleção do usuário: quantas cópias tem de cada carta e acabamento
-    vx::storage::CollectionRepository collection(database.connection());
-    // Decks do usuário, montados com as cartas da coleção
-    vx::storage::DeckRepository decks(database.connection());
-
-    vx::catalog_sources::TcgdexClient tcgdex(&network);
-    vx::services::CatalogSyncService sync(&tcgdex, &repository, tcgdexLanguages);
-    vx::catalog_sources::PocketDatabaseClient pocketDb(&network, QStringLiteral("pt"), pocketDbLanguage);
-    vx::services::PocketDatabaseImportService pocketImport(&pocketDb, &repository);
-    // Regras R2/R3: detalhe completo de cada carta, aos poucos
-    vx::services::CardDetailCollector details(&tcgdex, &repository, tcgdexLanguages);
-
-    // Regra R4: biblioteca de imagens. Aproveita o cache antigo, se existir.
+    // Regra R4: aproveita o cache de imagens ainda mais antigo, se existir
     vx::services::ImageLibrary::adoptLegacyCache(vx::foundation::imageCacheDir(),
-                                                 vx::foundation::imageLibraryDir());
-    vx::services::ImageLibrary library(&network, &imageRepository, &repository,
-                                       vx::foundation::imageLibraryDir(), QStringLiteral("en"));
-    vx::ui::ImageCache images(&library);
-    // Imagens do TCG Pocket: pacote da base comunitária, uma vez por versão
-    vx::services::PocketImagePackService pocketImages(&network, &repository, vx::foundation::imageLibraryDir(),
-                                                      vx::foundation::cacheDir() + QStringLiteral("/downloads/pocketdb"));
-    // Imagens de cartas físicas que o TCGdex não tem: pokemontcg.io (última reserva)
-    vx::catalog_sources::PokemonTcgDataClient pokemonTcg(&network);
-    vx::services::PokemonTcgImageService pokemonTcgImages(&pokemonTcg, &repository);
+                                                 vx::foundation::imageLibraryDir(legacyId));
 
-    MainWindow window(&repository, &collection, &decks, &sync, &images, &imageRepository);
-    QObject::connect(&pocketImport, &vx::services::PocketDatabaseImportService::catalogChanged,
-                     &window, &MainWindow::reloadCatalog);
-    QObject::connect(&pocketImport, &vx::services::PocketDatabaseImportService::statusChanged,
-                     &window, &MainWindow::showStatus);
-    QObject::connect(&window, &MainWindow::priorityCardsChanged,
-                     &details, &vx::services::CardDetailCollector::prioritize);
-    QObject::connect(&details, &vx::services::CardDetailCollector::cardDetailsSaved,
-                     window.model(), &vx::ui::CardListModel::applyCardDetails);
-    QObject::connect(&details, &vx::services::CardDetailCollector::statusChanged,
-                     &window, &MainWindow::showStatus);
-    QObject::connect(&pocketImages, &vx::services::PocketImagePackService::statusChanged,
-                     &window, &MainWindow::showStatus);
-    // Imagens novas na pasta: recarrega a grade para exibi-las
-    QObject::connect(&pocketImages, &vx::services::PocketImagePackService::imagesInstalled,
-                     &window, &MainWindow::reloadCatalog);
-    QObject::connect(&pokemonTcgImages, &vx::services::PokemonTcgImageService::statusChanged,
-                     &window, &MainWindow::showStatus);
-    QObject::connect(&pokemonTcgImages, &vx::services::PokemonTcgImageService::imagesFound,
-                     &window, &MainWindow::reloadCatalog);
-    QObject::connect(&pokemonTcgImages, &vx::services::PokemonTcgImageService::setSymbolsFound,
-                     &window, &MainWindow::reloadCatalog);
-    QObject::connect(&library, &vx::services::ImageLibrary::statusChanged,
-                     &window, &MainWindow::showStatus);
-    window.show();
+    // Diagnóstico: VX_STALL_LOG=<arquivo> grava cada travada da janela acima de
+    // 50 ms (a thread da janela deixou de atender eventos por esse tempo)
+    StallWatch stallWatch(qEnvironmentVariable("VX_STALL_LOG"));
 
-    // Ordem: catálogo do TCGdex -> base do Pocket -> segundo plano (detalhes e
-    // imagens). As cartas visíveis são atendidas a qualquer momento.
-    QObject::connect(&sync, &vx::services::CatalogSyncService::finished,
-                     &pocketImport, &vx::services::PocketDatabaseImportService::start);
-    QObject::connect(&pocketImport, &vx::services::PocketDatabaseImportService::finished,
-                     &details, &vx::services::CardDetailCollector::startBackground);
-    QObject::connect(&pocketImport, &vx::services::PocketDatabaseImportService::finished,
-                     &library, &vx::services::ImageLibrary::startBackground);
-    QObject::connect(&pocketImport, &vx::services::PocketDatabaseImportService::finished,
-                     &pocketImages, &vx::services::PocketImagePackService::start);
-    QObject::connect(&pocketImages, &vx::services::PocketImagePackService::finished,
-                     &pokemonTcgImages, &vx::services::PokemonTcgImageService::start);
-    // "Atualizar" (Fontes de dados) roda a mesma sequência; o botão fica
-    // desligado até a última etapa (pokemontcg.io) terminar
-    SourcesPage *sourcesPage = window.sourcesPage();
-    QObject::connect(sourcesPage, &SourcesPage::updateRequested, &sync, &vx::services::CatalogSyncService::start);
-    QObject::connect(&pokemonTcgImages, &vx::services::PokemonTcgImageService::finished, sourcesPage,
-                     [sourcesPage] { sourcesPage->setUpdating(false); });
-    sourcesPage->setUpdating(true);
-    QTimer::singleShot(0, &sync, &vx::services::CatalogSyncService::start);
+    // Abre na tela inicial: um card por cardgame. Escolhido um, a biblioteca
+    // dele abre no lugar da tela inicial (uma por vez; troca pelo menu
+    // Arquivo); "Início" fecha a biblioteca e mostra a tela inicial de novo.
+    LibrarySwitcher switcher;
+    HomeWindow home;
+    QObject::connect(&home, &HomeWindow::libraryChosen, &switcher, [&switcher, &home](const QString &id) {
+        if (switcher.switchTo(id, home.saveGeometry()))
+            home.hide();
+    });
+    QObject::connect(&switcher, &LibrarySwitcher::homeRequested, &home, [&home](const QByteArray &geometry) {
+        home.restoreGeometry(geometry);
+        home.focusLibrary(LibrarySwitcher::savedLibraryId());
+        home.show();
+        home.activateWindow();
+    });
+    home.focusLibrary(LibrarySwitcher::savedLibraryId());
+    home.show();
+    // Primeira abertura depois de uma atualização: janela de Novidades
+    // sobre a tela inicial, depois que ela aparecer
+    QTimer::singleShot(0, &home, [&home] { WhatsNewDialog::showIfUpdated(&home); });
 
     return app.exec();
 }

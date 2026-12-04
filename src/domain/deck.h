@@ -18,8 +18,13 @@ constexpr int kMaxAceSpec = 1;      // cartas ACE SPEC no deck
 constexpr int kMaxRadiant = 1;      // Pokémon Radiantes no deck
 constexpr int kMinBasicPokemon = 1; // pelo menos 1 Pokémon Básico
 
-// Formato do deck: decide quais cartas são permitidas
-enum class DeckFormat { Standard, Expanded, Unlimited };
+// Cardgame da biblioteca: decide regras de deck, formatos, cores e grupos
+enum class Game { Pokemon, Magic };
+
+// Formato do deck: decide quais cartas são permitidas.
+// Pokémon: Padrão, Expandido, Livre. Magic: Padrão, Pioneer, Modern, Legacy,
+// Vintage, Pauper, Commander, Livre.
+enum class DeckFormat { Standard, Expanded, Unlimited, Pioneer, Modern, Legacy, Vintage, Pauper, Commander };
 
 inline QString deckFormatKey(DeckFormat format)
 {
@@ -28,6 +33,18 @@ inline QString deckFormatKey(DeckFormat format)
         return QStringLiteral("standard");
     case DeckFormat::Expanded:
         return QStringLiteral("expanded");
+    case DeckFormat::Pioneer:
+        return QStringLiteral("pioneer");
+    case DeckFormat::Modern:
+        return QStringLiteral("modern");
+    case DeckFormat::Legacy:
+        return QStringLiteral("legacy");
+    case DeckFormat::Vintage:
+        return QStringLiteral("vintage");
+    case DeckFormat::Pauper:
+        return QStringLiteral("pauper");
+    case DeckFormat::Commander:
+        return QStringLiteral("commander");
     case DeckFormat::Unlimited:
         break;
     }
@@ -37,15 +54,47 @@ inline QString deckFormatKey(DeckFormat format)
 // Valor guardado no banco -> formato; desconhecido vira Padrão
 inline DeckFormat deckFormatFromKey(const QString &key)
 {
-    if (key == QLatin1String("expanded"))
-        return DeckFormat::Expanded;
-    if (key == QLatin1String("unlimited"))
-        return DeckFormat::Unlimited;
+    for (DeckFormat format : {DeckFormat::Expanded, DeckFormat::Unlimited, DeckFormat::Pioneer, DeckFormat::Modern,
+                              DeckFormat::Legacy, DeckFormat::Vintage, DeckFormat::Pauper, DeckFormat::Commander}) {
+        if (deckFormatKey(format) == key)
+            return format;
+    }
     return DeckFormat::Standard;
 }
 
-// Grupo da carta no deck
-enum class DeckCardKind { Unknown, Pokemon, Trainer, Energy };
+// Formatos de cada jogo, na ordem do seletor
+inline QList<DeckFormat> gameFormats(Game game)
+{
+    if (game == Game::Magic)
+        return {DeckFormat::Standard, DeckFormat::Pioneer, DeckFormat::Modern,    DeckFormat::Legacy,
+                DeckFormat::Vintage,  DeckFormat::Pauper,  DeckFormat::Commander, DeckFormat::Unlimited};
+    return {DeckFormat::Standard, DeckFormat::Expanded, DeckFormat::Unlimited};
+}
+
+// Regras de montagem de um jogo num formato
+struct DeckRules
+{
+    int deckSize = 60;       // tamanho do deck
+    bool exactSize = true;   // exatamente deckSize (senão, no mínimo)
+    int maxCopies = 4;       // cópias com o mesmo nome (exceto básicas)
+    bool pokemonLimits = true; // ACE SPEC, Radiante e Pokémon Básico
+};
+
+inline DeckRules deckRules(Game game, DeckFormat format)
+{
+    if (game == Game::Pokemon)
+        return {};
+    // Magic: construído com 60 cartas ou mais; Commander com 100, uma de cada
+    if (format == DeckFormat::Commander)
+        return {100, true, 1, false};
+    return {60, false, 4, false};
+}
+
+// Grupo da carta no deck. Magic usa o tipo principal da carta.
+enum class DeckCardKind {
+    Unknown, Pokemon, Trainer, Energy,
+    Creature, Planeswalker, Battle, Instant, Sorcery, Artifact, Enchantment, Land
+};
 
 // Estágio do Pokémon. Básico inclui Bebê; "Outro" são formas com regra
 // própria de evolução (VMAX, V-ASTRO, BREAK, Restaurado...).
@@ -57,13 +106,44 @@ enum class TrainerKind { None, Supporter, Item, Tool, Stadium };
 // Legalidade num formato: a fonte nem sempre informa
 enum class Legality { Unknown, Legal, NotLegal };
 
-// Tipo elemental (Pokémon e Energia). Usado como bit em DeckCardType::elements.
-enum class ElementType { Grass, Fire, Water, Lightning, Psychic, Fighting, Darkness, Metal, Fairy, Dragon, Colorless };
-constexpr int kElementTypeCount = 11;
+// Tipo elemental (Pokémon e Energia) ou cor (Magic). Usado como bit em
+// DeckCardType::elements. Incolor vale para os dois jogos.
+enum class ElementType {
+    Grass, Fire, Water, Lightning, Psychic, Fighting, Darkness, Metal, Fairy, Dragon, Colorless,
+    White, Blue, Black, Red, Green // cores de Magic (W U B R G)
+};
+constexpr int kElementTypeCount = 16;
 
 constexpr quint16 elementBit(ElementType element)
 {
     return quint16(1u << int(element));
+}
+
+// Tipos/cores de cada jogo, na ordem dos filtros e do menu de cor do deck
+inline QList<ElementType> gameElements(Game game)
+{
+    if (game == Game::Magic)
+        return {ElementType::White, ElementType::Blue,  ElementType::Black,
+                ElementType::Red,   ElementType::Green, ElementType::Colorless};
+    return {ElementType::Grass,    ElementType::Fire,     ElementType::Water, ElementType::Lightning,
+            ElementType::Psychic,  ElementType::Fighting, ElementType::Darkness, ElementType::Metal,
+            ElementType::Fairy,    ElementType::Dragon,   ElementType::Colorless};
+}
+
+// Cor de Magic na Scryfall ("W", "U", "B", "R", "G") -> bit; desconhecida = 0
+inline quint16 elementBitFromMagicColor(const QString &color)
+{
+    if (color == QLatin1String("W"))
+        return elementBit(ElementType::White);
+    if (color == QLatin1String("U"))
+        return elementBit(ElementType::Blue);
+    if (color == QLatin1String("B"))
+        return elementBit(ElementType::Black);
+    if (color == QLatin1String("R"))
+        return elementBit(ElementType::Red);
+    if (color == QLatin1String("G"))
+        return elementBit(ElementType::Green);
+    return 0;
 }
 
 // Nome do tipo na fonte (TCGdex em inglês ou português) -> bit; desconhecido = 0
@@ -116,6 +196,8 @@ struct DeckCardType
     quint16 elements = 0;     // bits de ElementType (Pokémon e Energia)
     Legality standard = Legality::Unknown;
     Legality expanded = Legality::Unknown;
+    // Demais formatos (Magic): int(DeckFormat) -> legalidade; ausente = desconhecida
+    QHash<int, Legality> otherFormats;
 
     bool isStadium() const { return trainer == TrainerKind::Stadium; }
     bool isBasicPokemon() const { return kind == DeckCardKind::Pokemon && stage == PokemonStage::Basic; }
@@ -127,9 +209,16 @@ struct DeckCardType
         case DeckFormat::Expanded:
             return expanded;
         case DeckFormat::Unlimited:
+            return Legality::Legal;
+        case DeckFormat::Pioneer:
+        case DeckFormat::Modern:
+        case DeckFormat::Legacy:
+        case DeckFormat::Vintage:
+        case DeckFormat::Pauper:
+        case DeckFormat::Commander:
             break;
         }
-        return Legality::Legal;
+        return otherFormats.value(int(format), Legality::Unknown);
     }
 
     bool operator==(const DeckCardType &) const = default;
@@ -222,10 +311,81 @@ inline void mergeDeckCardType(DeckCardType &into, const DeckCardType &other)
     if (into.elements == 0)
         into.elements = other.elements;
     // Legal em algum idioma = legal (a regra vale para a carta, não para a impressão)
-    for (auto [mine, theirs] : {std::pair{&into.standard, other.standard}, std::pair{&into.expanded, other.expanded}}) {
+    auto merge = [](Legality *mine, Legality theirs) {
         if (theirs == Legality::Legal || (*mine == Legality::Unknown && theirs != Legality::Unknown))
             *mine = theirs;
+    };
+    merge(&into.standard, other.standard);
+    merge(&into.expanded, other.expanded);
+    for (auto it = other.otherFormats.cbegin(); it != other.otherFormats.cend(); ++it) {
+        Legality mine = into.otherFormats.value(it.key(), Legality::Unknown);
+        merge(&mine, it.value());
+        into.otherFormats.insert(it.key(), mine);
     }
+}
+
+// Campos da Scryfall (Magic) usados na classificação
+struct MagicCardFields
+{
+    QString typeLine;                  // "Legendary Creature — Elf" (inglês, sempre presente)
+    QStringList colors;                // "W", "U"...; vazio = incolor
+    QHash<QString, QString> legalities; // "standard" -> "legal" / "not_legal" / "banned" / "restricted"
+    QString oracleText;                // texto de regras (para "any number of cards named")
+};
+
+// Tipo da carta de Magic para o deck: grupo pelo tipo principal da frente,
+// cores e legalidade nos formatos
+inline DeckCardType classifyMagicCard(const MagicCardFields &fields)
+{
+    DeckCardType type;
+    // Carta de duas faces: vale a frente ("Saga // Criatura")
+    const QString front = fields.typeLine.section(QStringLiteral(" // "), 0, 0);
+    const QString main = front.section(QStringLiteral(" — "), 0, 0); // sem subtipos
+    auto has = [&main](const char *word) { return main.contains(QLatin1String(word)); };
+    if (has("Creature"))
+        type.kind = DeckCardKind::Creature;
+    else if (has("Planeswalker"))
+        type.kind = DeckCardKind::Planeswalker;
+    else if (has("Battle"))
+        type.kind = DeckCardKind::Battle;
+    else if (has("Land"))
+        type.kind = DeckCardKind::Land;
+    else if (has("Instant"))
+        type.kind = DeckCardKind::Instant;
+    else if (has("Sorcery"))
+        type.kind = DeckCardKind::Sorcery;
+    else if (has("Artifact"))
+        type.kind = DeckCardKind::Artifact;
+    else if (has("Enchantment"))
+        type.kind = DeckCardKind::Enchantment;
+
+    // Sem limite de cópias: terrenos básicos e cartas que dizem isso no texto
+    type.basicEnergy = (has("Basic") && has("Land"))
+                       || fields.oracleText.contains(QLatin1String("A deck can have any number of cards named"));
+
+    for (const QString &color : fields.colors)
+        type.elements |= elementBitFromMagicColor(color);
+    if (type.elements == 0)
+        type.elements = elementBit(ElementType::Colorless);
+
+    auto legality = [&fields](const char *format) {
+        const QString value = fields.legalities.value(QString::fromLatin1(format));
+        if (value == QLatin1String("legal") || value == QLatin1String("restricted"))
+            return Legality::Legal;
+        if (value == QLatin1String("not_legal") || value == QLatin1String("banned"))
+            return Legality::NotLegal;
+        return Legality::Unknown;
+    };
+    type.standard = legality("standard");
+    const std::pair<DeckFormat, const char *> others[] = {
+        {DeckFormat::Pioneer, "pioneer"}, {DeckFormat::Modern, "modern"},   {DeckFormat::Legacy, "legacy"},
+        {DeckFormat::Vintage, "vintage"}, {DeckFormat::Pauper, "pauper"},   {DeckFormat::Commander, "commander"}};
+    for (const auto &[format, key] : others) {
+        const Legality value = legality(key);
+        if (value != Legality::Unknown)
+            type.otherFormats.insert(int(format), value);
+    }
+    return type;
 }
 
 // Tipo da carta por id (igual em todos os idiomas)
@@ -254,6 +414,16 @@ struct DeckStats
     int specialEnergies = 0;
     int aceSpecs = 0;
     int radiants = 0;
+    // Magic
+    int creatures = 0;
+    int planeswalkers = 0;
+    int battles = 0;
+    int instants = 0;
+    int sorceries = 0;
+    int artifacts = 0;
+    int enchantments = 0;
+    int lands = 0;
+    int basicLands = 0;
     int unknown = 0;         // sem categoria conhecida (ex.: cartas só da base do Pocket)
     int notLegal = 0;        // fora do formato do deck
     int legalityUnknown = 0; // a fonte não diz se vale no formato
@@ -305,6 +475,32 @@ struct DeckStats
             else
                 specialEnergies += quantity;
             break;
+        case DeckCardKind::Creature:
+            creatures += quantity;
+            break;
+        case DeckCardKind::Planeswalker:
+            planeswalkers += quantity;
+            break;
+        case DeckCardKind::Battle:
+            battles += quantity;
+            break;
+        case DeckCardKind::Instant:
+            instants += quantity;
+            break;
+        case DeckCardKind::Sorcery:
+            sorceries += quantity;
+            break;
+        case DeckCardKind::Artifact:
+            artifacts += quantity;
+            break;
+        case DeckCardKind::Enchantment:
+            enchantments += quantity;
+            break;
+        case DeckCardKind::Land:
+            lands += quantity;
+            if (type.basicEnergy)
+                basicLands += quantity;
+            break;
         case DeckCardKind::Unknown:
             unknown += quantity;
             break;
@@ -327,10 +523,17 @@ struct DeckStats
 
     // Pronto para jogar: 60 cartas, um Pokémon Básico, limites respeitados e
     // nenhuma carta fora do formato
-    bool isValid() const
+    bool isValid() const { return isValid(DeckRules{}); }
+
+    // Pronto para jogar com as regras do jogo/formato
+    bool isValid(const DeckRules &rules) const
     {
-        return total == kDeckSize && basicPokemon >= kMinBasicPokemon && aceSpecs <= kMaxAceSpec
-               && radiants <= kMaxRadiant && notLegal == 0;
+        const bool size = rules.exactSize ? total == rules.deckSize : total >= rules.deckSize;
+        if (!size || notLegal > 0)
+            return false;
+        if (!rules.pokemonLimits)
+            return true;
+        return basicPokemon >= kMinBasicPokemon && aceSpecs <= kMaxAceSpec && radiants <= kMaxRadiant;
     }
 };
 
@@ -347,18 +550,20 @@ enum class DeckAddCheck {
 // `copiesOfName`: cópias no deck com o mesmo nome (qualquer coleção/acabamento)
 // `available`   : cópias da coleção ainda fora do deck; < 0 = sem limite
 // Carta fora do formato pode entrar: o painel avisa (como no jogo).
+// `rules`: regras do jogo/formato (padrão: Pokémon). Deck de tamanho mínimo
+// (Magic construído) não fica "cheio".
 inline DeckAddCheck checkDeckAdd(const DeckStats &stats, const DeckCardType &type, int copiesOfName,
-                                 int available)
+                                 int available, const DeckRules &rules = DeckRules{})
 {
-    if (stats.total >= kDeckSize)
+    if (rules.exactSize && stats.total >= rules.deckSize)
         return DeckAddCheck::DeckFull;
     if (available == 0)
         return DeckAddCheck::NoCopiesLeft;
-    if (type.aceSpec && stats.aceSpecs >= kMaxAceSpec)
+    if (rules.pokemonLimits && type.aceSpec && stats.aceSpecs >= kMaxAceSpec)
         return DeckAddCheck::AceSpecLimit;
-    if (type.radiant && stats.radiants >= kMaxRadiant)
+    if (rules.pokemonLimits && type.radiant && stats.radiants >= kMaxRadiant)
         return DeckAddCheck::RadiantLimit;
-    if (!type.basicEnergy && copiesOfName >= kMaxCopies)
+    if (!type.basicEnergy && copiesOfName >= rules.maxCopies)
         return DeckAddCheck::CopyLimit;
     return DeckAddCheck::Ok;
 }
@@ -384,7 +589,8 @@ inline QString elementKey(ElementType element)
 {
     static const char *const keys[kElementTypeCount] = {"grass",    "fire",     "water", "lightning",
                                                         "psychic",  "fighting", "darkness", "metal",
-                                                        "fairy",    "dragon",   "colorless"};
+                                                        "fairy",    "dragon",   "colorless",
+                                                        "white",    "blue",     "black", "red", "green"};
     return QString::fromLatin1(keys[int(element)]);
 }
 

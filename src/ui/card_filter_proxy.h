@@ -31,13 +31,23 @@ public:
     void setOwnership(Ownership ownership);
     Ownership ownership() const { return m_ownership; }
 
+    void setSourceModel(QAbstractItemModel *model) override;
+
 protected:
     bool filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const override;
     bool lessThan(const QModelIndex &left, const QModelIndex &right) const override;
 
 private:
+    // Posição da coleção de cada linha do modelo, calculada uma vez por
+    // ordenação: com o catálogo inteiro (100 mil cartas) a ordenação compara
+    // milhões de pares, e ler a coleção de cada um travava a janela.
+    void invalidateRanks() { m_rowRank.clear(); }
+    int rowRank(int sourceRow) const;
+
     QString m_setId;
     QHash<QString, int> m_setRank;
+    mutable QList<int> m_rowRank;
+    QList<QMetaObject::Connection> m_rankConnections;
     Ownership m_ownership = Ownership::All;
 };
 

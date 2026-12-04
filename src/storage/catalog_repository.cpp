@@ -273,6 +273,22 @@ int CatalogRepository::countCardsMissingRarity(const QString &language) const
     return query.value(0).toInt();
 }
 
+QHash<QString, int> CatalogRepository::cardCountsBySet(const QString &language) const
+{
+    QHash<QString, int> counts;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    query.prepare(QStringLiteral("SELECT set_id, COUNT(*) FROM cards WHERE language = :language GROUP BY set_id"));
+    query.bindValue(QStringLiteral(":language"), language);
+    if (!query.exec()) {
+        fail(query.lastError().text());
+        return counts;
+    }
+    while (query.next())
+        counts.insert(query.value(0).toString(), query.value(1).toInt());
+    return counts;
+}
+
 bool CatalogRepository::saveCardDetails(const QList<domain::Card> &cards)
 {
     return inTransaction([&] {
@@ -692,6 +708,40 @@ QList<domain::CardSet> CatalogRepository::loadDisplaySets() const
     return sets;
 }
 
+int CatalogRepository::fillMissingVariants(int limit)
+{
+    QList<std::pair<qint64, int>> computed;
+    {
+        QSqlQuery select(m_db);
+        select.setForwardOnly(true);
+        // Sem JSON: -1 (desconhecido), para a leitura nunca precisar dele
+        select.prepare(QStringLiteral("SELECT rowid, source_json FROM cards WHERE variants IS NULL LIMIT ?"));
+        select.addBindValue(limit);
+        if (!select.exec()) {
+            fail(select.lastError().text());
+            return 0;
+        }
+        while (select.next())
+            computed.append({select.value(0).toLongLong(),
+                             domain::variantsFromJson(select.value(1).toString().toUtf8())});
+    }
+    if (computed.isEmpty())
+        return 0;
+
+    const bool saved = inTransaction([&] {
+        QSqlQuery update(m_db);
+        update.prepare(QStringLiteral("UPDATE cards SET variants = ? WHERE rowid = ?"));
+        for (const auto &[rowid, variants] : std::as_const(computed)) {
+            update.addBindValue(variants);
+            update.addBindValue(rowid);
+            if (!update.exec())
+                return fail(update.lastError().text());
+        }
+        return true;
+    });
+    return saved ? int(computed.size()) : 0;
+}
+
 QList<domain::CatalogEntry> CatalogRepository::loadCatalog() const
 {
     QList<domain::CatalogEntry> entries;
@@ -708,9 +758,17 @@ QList<domain::CatalogEntry> CatalogRepository::loadCatalog() const
     // da coleção segue o idioma mais completo (o último da lista).
     const bool prepared = prepareWithPriority(query, QStringLiteral(
         ", chosen AS ("
-        "   SELECT c.*, p.rank,"
-        "          ROW_NUMBER() OVER (PARTITION BY c.id ORDER BY p.rank) AS rn"
-        "   FROM cards c JOIN prio p ON p.language = c.language)"
+        // Só as colunas exibidas: o JSON de origem (centenas de MB) não entra
+        // na ordenação da janela
+        "   SELECT c.language, c.id, c.set_id, c.local_id, c.name, c.rarity, c.category, c.illustrator,"
+        "          c.position, c.details_loaded, p.rank,"
+        "          ROW_NUMBER() OVER by_rank AS rn,"
+        // Posição para ordenar: a do idioma mais completo (o último da lista),
+        // na mesma janela (uma ordenação só)
+        "          LAST_VALUE(c.position) OVER (by_rank ROWS BETWEEN UNBOUNDED PRECEDING"
+        "                                       AND UNBOUNDED FOLLOWING) AS order_position"
+        "   FROM cards c JOIN prio p ON p.language = c.language"
+        "   WINDOW by_rank AS (PARTITION BY c.id ORDER BY p.rank))"
         " SELECT ch.language, ch.id, ch.set_id, ch.local_id, ch.name,"
         // Imagem: idioma de maior prioridade que a tenha; depois a de outra
         // fonte (pokemontcg.io); por último a do pacote do Pocket (vxpack:)
@@ -725,7 +783,12 @@ QList<domain::CatalogEntry> CatalogRepository::loadCatalog() const
         "        ds.name, ds.card_count_official,"
         // Variantes: objeto "variants" do idioma preferido que o tenha. Se o
         // TCGdex gerou as variantes sozinho, um JSON enxuto com o necessário
-        // para domain::variantsFromJson usar os preços do TCGplayer
+        // para domain::variantsFromJson usar os preços do TCGplayer.
+        // Só para cartas com acabamento ainda não calculado (coluna variants,
+        // preenchida pelo atualizador); as demais usam o valor pronto (col. 15)
+        "        CASE WHEN EXISTS (SELECT 1 FROM cards x JOIN prio p ON p.language = x.language"
+        "                           WHERE x.id = ch.id AND x.variants IS NULL)"
+        "        THEN COALESCE("
         "        (SELECT CASE WHEN json_extract(x.source_json, '$.variants_detailed[0].variantId') = 'generated'"
         "                THEN json_object("
         "                  'variants', json(json_extract(x.source_json, '$.variants')),"
@@ -740,12 +803,19 @@ QList<domain::CatalogEntry> CatalogRepository::loadCatalog() const
         "            AND CASE WHEN json_valid(x.source_json)"
         "                     THEN json_type(x.source_json, '$.variants') = 'object' ELSE 0 END"
         "          ORDER BY p.rank LIMIT 1),"
-        "        EXISTS (SELECT 1 FROM cards x WHERE x.id = ch.id AND x.language IN (") + normalOnly + QStringLiteral("))"
+        // Scryfall (Magic): acabamentos em "finishes" (nonfoil, foil, etched)
+        "        (SELECT json_object('finishes', json(json_extract(x.source_json, '$.finishes')))"
+        "           FROM cards x JOIN prio p ON p.language = x.language"
+        "          WHERE x.id = ch.id AND x.source_json LIKE '%\"finishes\"%'"
+        "            AND CASE WHEN json_valid(x.source_json)"
+        "                     THEN json_type(x.source_json, '$.finishes') = 'array' ELSE 0 END"
+        "          ORDER BY p.rank LIMIT 1)) END,"
+        "        EXISTS (SELECT 1 FROM cards x WHERE x.id = ch.id AND x.language IN (") + normalOnly + QStringLiteral(")),"
+        "        (SELECT x.variants FROM cards x JOIN prio p ON p.language = x.language"
+        "          WHERE x.id = ch.id AND x.variants > 0 ORDER BY p.rank LIMIT 1)"
         " FROM chosen ch JOIN ordered_set ds ON ds.id = ch.set_id"
         " WHERE ch.rn = 1"
-        " ORDER BY ") + kSetOrder + QStringLiteral(
-        ", (SELECT x.position FROM cards x JOIN prio p ON p.language = x.language"
-        "   WHERE x.id = ch.id ORDER BY p.rank DESC LIMIT 1), ch.id"));
+        " ORDER BY ") + kSetOrder + QStringLiteral(", ch.order_position, ch.id"));
     if (!prepared)
         return entries;
     for (const QString &language : m_normalOnlyLanguages)
@@ -771,6 +841,8 @@ QList<domain::CatalogEntry> CatalogRepository::loadCatalog() const
         entry.setOfficialCount = query.value(12).toInt();
         if (!query.value(13).isNull())
             entry.card.variants = domain::variantsFromJson(query.value(13).toString().toUtf8());
+        else if (!query.value(15).isNull())
+            entry.card.variants = query.value(15).toInt();
         if (entry.card.variants == domain::kVariantsUnknown && query.value(14).toBool())
             entry.card.variants = domain::VariantNormal;
         entries << entry;
