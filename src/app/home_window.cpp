@@ -1,5 +1,7 @@
 #include "home_window.h"
 
+#include "help_dialogs.h"
+
 #include "foundation/app_paths.h"
 #include "storage/library_stats.h"
 #include "ui/game_emblem.h"
@@ -170,9 +172,26 @@ HomeWindow::HomeWindow(QWidget *parent)
     scroll->viewport()->setAutoFillBackground(false);
     centered->setAutoFillBackground(false);
 
+    // Rodapé: versão discreta e os links de Ajuda (a tela inicial não tem menu)
     auto *version = new QLabel(tr("Versão %1").arg(QApplication::applicationVersion()), this);
-    version->setAlignment(Qt::AlignCenter);
     version->setEnabled(false); // texto discreto
+    auto *whatsNew = new QPushButton(tr("Novidades"), this);
+    whatsNew->setObjectName(QStringLiteral("whatsNewLink"));
+    whatsNew->setFlat(true);
+    whatsNew->setCursor(Qt::PointingHandCursor);
+    connect(whatsNew, &QPushButton::clicked, this, [this] { WhatsNewDialog::showFor(this); });
+    auto *about = new QPushButton(tr("Sobre"), this);
+    about->setFlat(true);
+    about->setCursor(Qt::PointingHandCursor);
+    connect(about, &QPushButton::clicked, this, [this] { showAboutDialog(this); });
+
+    auto *footer = new QHBoxLayout;
+    footer->addStretch();
+    footer->addWidget(version);
+    footer->addSpacing(12);
+    footer->addWidget(whatsNew);
+    footer->addWidget(about);
+    footer->addStretch();
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(48, 40, 48, 24);
@@ -181,7 +200,7 @@ HomeWindow::HomeWindow(QWidget *parent)
     layout->addWidget(subtitle);
     layout->addSpacing(16);
     layout->addWidget(scroll, 1);
-    layout->addWidget(version);
+    layout->addLayout(footer);
 }
 
 QPushButton *HomeWindow::createCard(const vx::foundation::LibraryInfo &info)

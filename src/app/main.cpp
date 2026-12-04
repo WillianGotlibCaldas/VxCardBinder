@@ -1,3 +1,4 @@
+#include "help_dialogs.h"
 #include "home_window.h"
 #include "library_session.h"
 
@@ -100,6 +101,9 @@ int main(int argc, char *argv[])
     });
     home.focusLibrary(LibrarySwitcher::savedLibraryId());
     home.show();
+    // Primeira abertura depois de uma atualização: janela de Novidades
+    // sobre a tela inicial, depois que ela aparecer
+    QTimer::singleShot(0, &home, [&home] { WhatsNewDialog::showIfUpdated(&home); });
 
     return app.exec();
 }

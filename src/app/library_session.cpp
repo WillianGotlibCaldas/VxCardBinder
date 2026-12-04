@@ -153,6 +153,8 @@ void LibrarySession::start()
     // fica desligado até ela terminar
     SourcesPage *sourcesPage = window->sourcesPage();
     QObject::connect(sourcesPage, &SourcesPage::updateRequested, updater, &UpdaterClient::requestUpdate);
+    // Catálogo > Atualizar agora faz o mesmo pelo menu
+    QObject::connect(window, &MainWindow::updateRequested, updater, &UpdaterClient::requestUpdate);
     QObject::connect(updater, &UpdaterClient::runningChanged, sourcesPage, &SourcesPage::setUpdating);
     if (m_parts->game->hasSources())
         updater->start();

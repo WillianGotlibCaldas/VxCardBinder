@@ -14,10 +14,19 @@ qt_add_library(vx_app_core STATIC
     magic_services.cpp
     sources_page.h
     sources_page.cpp
+    help_dialogs.h
+    help_dialogs.cpp
     updater_protocol.h
     updater_protocol.cpp
 )
 target_include_directories(vx_app_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# Novidades de cada versão (janela de Novidades): :/vx/CHANGELOG.md
+qt_add_resources(vx_app_core "vx_changelog"
+    PREFIX "/vx"
+    BASE "${PROJECT_SOURCE_DIR}"
+    FILES
+        ${PROJECT_SOURCE_DIR}/CHANGELOG.md
+)
 vx_set_warnings(vx_app_core)
 target_link_libraries(vx_app_core PUBLIC
     vx_foundation

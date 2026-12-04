@@ -42,6 +42,8 @@ vx_add_test(tst_library_switch app/tst_library_switch.cpp
     ${PROJECT_SOURCE_DIR}/src/app/deck_list_page.cpp
     ${PROJECT_SOURCE_DIR}/src/app/deck_editor_page.cpp)
 target_link_libraries(tst_library_switch PRIVATE vx_app_core)
+# Confere que o CHANGELOG.md tem a seção da versão atual
+target_compile_definitions(tst_library_switch PRIVATE VXCARDBINDER_VERSION="${PROJECT_VERSION}")
 # Sem abrir o atualizador de verdade (baixaria da internet)
 set_tests_properties(tst_library_switch PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;VX_NO_UPDATER=1")
 

@@ -14,7 +14,6 @@ class QListView;
 class QSplitter;
 class QStackedWidget;
 class QTimer;
-class QToolBar;
 class QTreeWidget;
 class QTreeWidgetItem;
 
@@ -98,10 +97,12 @@ signals:
     void priorityCardsChanged(const QStringList &cardIds);
     // Menu Arquivo > Biblioteca: o usuário escolheu outra biblioteca
     void libraryRequested(const QString &libraryId);
-    // Arquivo > Início ou "‹ Início" no menu: volta à escolha do cardgame
+    // Arquivo > Início ou o ícone de casa no menu: volta à escolha do cardgame
     void homeRequested();
-    // Menu Arquivo > Progresso da atualização: mostra a janela do atualizador
+    // Catálogo > Progresso da atualização: mostra a janela do atualizador
     void updaterProgressRequested();
+    // Catálogo > Atualizar agora: pede ao atualizador uma atualização já
+    void updateRequested();
 
 private:
     void createMenuBar();
@@ -154,7 +155,6 @@ private:
     DeckListPage *m_deckListPage = nullptr;
     DeckEditorPage *m_deckEditorPage = nullptr;
     SourcesPage *m_sourcesPage;
-    QToolBar *m_navigationBar;
     vx::ui::CardListModel *m_model;
     vx::ui::CardFilterProxy *m_proxy;
     QTreeWidget *m_setTree;

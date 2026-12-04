@@ -3,6 +3,7 @@
 #include "catalog_loader.h"
 #include "deck_editor_page.h"
 #include "deck_list_page.h"
+#include "help_dialogs.h"
 #include "main_menu.h"
 #include "sources_page.h"
 #include "storage/catalog_repository.h"
@@ -34,7 +35,7 @@
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QTimer>
-#include <QToolBar>
+#include <QKeySequence>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QUrl>
@@ -69,7 +70,6 @@ MainWindow::MainWindow(const vx::foundation::LibraryInfo &library,
     , m_mainMenu(new MainMenu(library, this))
     , m_collectionPage(new QSplitter(Qt::Horizontal, this))
     , m_sourcesPage(new SourcesPage(hasSources, this))
-    , m_navigationBar(nullptr)
     , m_model(new vx::ui::CardListModel(this))
     , m_proxy(new vx::ui::CardFilterProxy(this))
     , m_setTree(new QTreeWidget(this))
@@ -90,13 +90,6 @@ MainWindow::MainWindow(const vx::foundation::LibraryInfo &library,
     // Coleção do usuário: carrega do banco e salva a cada +/-
     m_model->setQuantities(m_collection->loadQuantities());
     connect(m_model, &vx::ui::CardListModel::quantityChanged, this, &MainWindow::saveQuantity);
-
-    // Navegação: volta ao menu principal a partir de qualquer área
-    m_navigationBar = addToolBar(tr("Navegação"));
-    m_navigationBar->setMovable(false);
-    m_navigationBar->addAction(tr("Menu principal"), this, &MainWindow::showMainMenu);
-    m_sourcesAction = m_navigationBar->addAction(tr("Fontes de dados"), this, &MainWindow::showSources);
-    m_sourcesAction->setVisible(m_hasSources);
 
     // Menu lateral: lista única de coleções, com mês/ano de lançamento
     m_setTree->setColumnCount(2);
@@ -309,10 +302,12 @@ void MainWindow::closeEvent(QCloseEvent *event)
 
 void MainWindow::createMenuBar()
 {
-    // Arquivo > Biblioteca: uma opção por cardgame, marcada a aberta
+    // Arquivo: início, troca de biblioteca e sair
     QMenu *fileMenu = menuBar()->addMenu(tr("&Arquivo"));
     // Início: fecha a biblioteca e volta à escolha do cardgame
-    fileMenu->addAction(tr("&Início"), this, &MainWindow::homeRequested);
+    QAction *home = fileMenu->addAction(tr("&Início"), this, &MainWindow::homeRequested);
+    home->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Home));
+    // Biblioteca: uma opção por cardgame, marcada a aberta
     QMenu *libraryMenu = fileMenu->addMenu(tr("&Biblioteca"));
     auto *group = new QActionGroup(this);
     group->setExclusive(true);
@@ -332,10 +327,34 @@ void MainWindow::createMenuBar()
         if (id != m_library.id)
             emit libraryRequested(id);
     });
-    // O atualizador é outro programa, com janela própria de progresso
-    fileMenu->addAction(tr("&Progresso da atualização..."), this, &MainWindow::updaterProgressRequested);
     fileMenu->addSeparator();
-    fileMenu->addAction(tr("&Sair"), this, &QWidget::close);
+    QAction *quit = fileMenu->addAction(tr("&Sair"), this, &QWidget::close);
+    quit->setShortcut(QKeySequence::Quit);
+
+    // Exibir: as áreas da biblioteca (antes na barra "Navegação")
+    QMenu *viewMenu = menuBar()->addMenu(tr("&Exibir"));
+    viewMenu->addAction(tr("&Menu principal"), QKeySequence(Qt::CTRL | Qt::Key_0), this, &MainWindow::showMainMenu);
+    viewMenu->addSeparator();
+    viewMenu->addAction(tr("Minha &coleção"), QKeySequence(Qt::CTRL | Qt::Key_1), this, &MainWindow::showCollection);
+    viewMenu->addAction(tr("&Editar coleção"), QKeySequence(Qt::CTRL | Qt::Key_2), this, &MainWindow::showLibrary);
+    viewMenu->addAction(tr("&Decks"), QKeySequence(Qt::CTRL | Qt::Key_3), this, &MainWindow::showDeck);
+
+    // Catálogo: de onde vêm os dados e a atualização (outro programa, com
+    // janela própria de progresso)
+    QMenu *catalogMenu = menuBar()->addMenu(tr("&Catálogo"));
+    m_sourcesAction = catalogMenu->addAction(tr("&Fontes de dados"), this, &MainWindow::showSources);
+    m_sourcesAction->setVisible(m_hasSources);
+    QAction *update = catalogMenu->addAction(tr("&Atualizar agora"), this, &MainWindow::updateRequested);
+    update->setShortcut(QKeySequence::Refresh);
+    update->setVisible(m_hasSources);
+    catalogMenu->addSeparator();
+    catalogMenu->addAction(tr("&Progresso da atualização..."), this, &MainWindow::updaterProgressRequested);
+
+    // Ajuda: novidades da versão e sobre o programa
+    QMenu *helpMenu = menuBar()->addMenu(tr("A&juda"));
+    helpMenu->addAction(tr("&Novidades..."), this, [this] { WhatsNewDialog::showFor(this); });
+    helpMenu->addSeparator();
+    helpMenu->addAction(tr("&Sobre o VxCardBinder..."), this, [this] { showAboutDialog(this); });
 }
 
 void MainWindow::showSources()
@@ -354,7 +373,6 @@ void MainWindow::showSources()
 void MainWindow::updateNavigation()
 {
     QWidget *current = m_pages->currentWidget();
-    m_navigationBar->setVisible(current != m_mainMenu);
     m_countLabel->setVisible(current == m_collectionPage);
 }
 

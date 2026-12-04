@@ -1,3 +1,4 @@
+#include "help_dialogs.h"
 #include "home_window.h"
 #include "library_session.h"
 #include "main_window.h"
@@ -23,6 +24,8 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextBrowser>
+#include <QToolBar>
 
 #include <algorithm>
 #include <memory>
@@ -202,6 +205,66 @@ private slots:
         // Arte desenhada (sem arquivo) não fica vazia
         const QImage art = vx::ui::menuArt(vx::ui::MenuArt::Decks, QStringLiteral("magic"), Qt::red, QSize(200, 120)).toImage();
         QVERIFY(art.pixelColor(100, 60).alpha() > 0);
+    }
+
+    // Menus no lugar da barra de navegação
+    void menusReplaceNavigationBar()
+    {
+        LibrarySwitcher switcher;
+        QVERIFY(switcher.switchTo(QStringLiteral("pokemon")));
+        MainWindow *window = switcher.current()->window();
+        QStringList titles;
+        for (QAction *menu : window->menuBar()->actions())
+            titles << menu->text();
+        QCOMPARE(titles, (QStringList{QStringLiteral("&Arquivo"), QStringLiteral("&Exibir"), QStringLiteral("&Catálogo"),
+                                      QStringLiteral("A&juda")}));
+        QVERIFY(window->findChildren<QToolBar *>().isEmpty());
+
+        // Exibir > Decks leva à lista de decks
+        QAction *decks = nullptr;
+        for (QAction *action : window->findChildren<QAction *>()) {
+            if (action->text() == QStringLiteral("&Decks"))
+                decks = action;
+        }
+        QVERIFY(decks);
+        QCOMPARE(decks->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_3));
+    }
+
+    // Novidades: CHANGELOG embutido, com a versão atual no topo
+    void changelogMatchesVersion()
+    {
+        const QList<ChangelogEntry> entries = builtInChangelog();
+        QVERIFY(!entries.isEmpty());
+        // Subiu o VERSION? Escreva a seção da nova versão no CHANGELOG.md
+        QCOMPARE(entries.first().version, QStringLiteral(VXCARDBINDER_VERSION));
+        QVERIFY(!entries.first().body.isEmpty());
+
+        const QList<ChangelogEntry> parsed = parseChangelog(
+            QStringLiteral("# Título\r\n\r\ntexto solto\r\n## 2.0.0\r\n* novo\r\n\r\n## 1.0.0\r\n* antigo\r\n"));
+        QCOMPARE(parsed.size(), 2);
+        QCOMPARE(parsed.at(0).version, QStringLiteral("2.0.0"));
+        QCOMPARE(parsed.at(0).body, QStringLiteral("* novo"));
+        QCOMPARE(parsed.at(1).body, QStringLiteral("* antigo"));
+
+        // Versão atual em destaque; as outras em "Versões anteriores"
+        const QString markdown = WhatsNewDialog::renderMarkdown(parsed, QStringLiteral("1.0.0"));
+        QVERIFY(markdown.startsWith(QStringLiteral("* antigo")));
+        QVERIFY(markdown.contains(QStringLiteral("## Versões anteriores")));
+        QVERIFY(markdown.contains(QStringLiteral("### 2.0.0")));
+    }
+
+    void whatsNewOncePerVersion()
+    {
+        QVERIFY(WhatsNewDialog::isNewVersion(QStringLiteral("1.0.0"))); // nunca vista
+        WhatsNewDialog::markSeen(QStringLiteral("1.0.0"));
+        QVERIFY(!WhatsNewDialog::isNewVersion(QStringLiteral("1.0.0")));
+        QVERIFY(WhatsNewDialog::isNewVersion(QStringLiteral("1.0.1"))); // atualizou
+
+        WhatsNewDialog dialog(builtInChangelog(), QStringLiteral(VXCARDBINDER_VERSION));
+        auto *title = dialog.findChild<QLabel *>(QStringLiteral("whatsNewTitle"));
+        QVERIFY(title);
+        QVERIFY(title->text().contains(QStringLiteral(VXCARDBINDER_VERSION)));
+        QVERIFY(!dialog.findChild<QTextBrowser *>(QStringLiteral("whatsNewText"))->toPlainText().isEmpty());
     }
 
     void statsTextWording()
