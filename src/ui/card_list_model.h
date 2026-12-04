@@ -18,6 +18,9 @@ struct CatalogIndex
     QHash<QString, int> byKey; // idioma/id
     QHash<QString, int> byId;  // id (uma carta por id no catálogo)
     QMultiHash<QString, int> byImage;
+    // Texto de busca de cada carta (domain::searchKey do nome e dos nomes nos
+    // outros idiomas, separados por quebra de linha), na ordem das cartas
+    QStringList searchKeys;
 };
 
 // Lista plana de cartas do catálogo para a grade da janela principal.
@@ -42,6 +45,7 @@ public:
         QuantityRole,   // quantas cópias o usuário tem deste acabamento (editável)
         GameRole,       // int(domain::Game) da biblioteca: decide o desenho da raridade
         SetSymbolRole,  // URL do símbolo da coleção da carta (raridade de Magic)
+        SearchKeyRole,  // nome em todos os idiomas, sem acentos e em minúsculas (busca)
     };
 
     static constexpr int kMaxQuantity = 999;
@@ -122,6 +126,7 @@ private:
     QHash<QString, int> m_entryByKey; // idioma/id
     QHash<QString, int> m_entryById;  // id (uma carta por id no catálogo)
     QMultiHash<QString, int> m_entriesByImage;
+    QStringList m_searchKeys; // por carta (CatalogIndex::searchKeys)
 };
 
 } // namespace vx::ui

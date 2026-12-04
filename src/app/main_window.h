@@ -10,6 +10,7 @@ class QAction;
 class QButtonGroup;
 class QIcon;
 class QLabel;
+class QLineEdit;
 class QListView;
 class QSplitter;
 class QStackedWidget;
@@ -143,6 +144,7 @@ private:
     vx::ui::ImageCache *m_images;
     bool m_editingCollection = false;
     QLabel *m_myCollectionTitle = nullptr;   // título de "Minha coleção"
+    QLineEdit *m_collectionSearch = nullptr; // busca por nome (português ou inglês)
     QWidget *m_editCollectionButton = nullptr; // abre a biblioteca
     QWidget *m_myCollectionButton = nullptr;   // volta da biblioteca para "Minha coleção"
     QButtonGroup *m_viewButtons = nullptr;

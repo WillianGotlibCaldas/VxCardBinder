@@ -77,6 +77,7 @@ private:
     DeckContents *m_contents;
     bool m_showAll = false;
     QString m_search;
+    QString m_searchKey; // domain::searchKey(m_search)
     quint32 m_kinds = 0;
     quint16 m_elements = 0;
     bool m_onlyFormat = false;

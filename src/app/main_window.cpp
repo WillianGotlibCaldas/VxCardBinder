@@ -34,6 +34,7 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
+#include <QLineEdit>
 #include <QTimer>
 #include <QKeySequence>
 #include <QToolButton>
@@ -418,6 +419,28 @@ QWidget *MainWindow::createCollectionBar()
                                qMax(editButton->sizeHint().width(), backButton->sizeHint().width()));
     grid->setColumnMinimumWidth(0, sideWidth);
     grid->setColumnMinimumWidth(2, sideWidth);
+
+    // Busca por nome, embaixo do título: vale para "Minha coleção" e para a
+    // biblioteca (onde as cartas entram na coleção). Acha a carta pelo nome
+    // em português ou em inglês, sem diferenciar acentos.
+    m_collectionSearch = new QLineEdit(bar);
+    m_collectionSearch->setObjectName(QStringLiteral("collectionSearch"));
+    m_collectionSearch->setPlaceholderText(tr("Buscar carta pelo nome (português ou inglês)…"));
+    m_collectionSearch->setClearButtonEnabled(true);
+    m_collectionSearch->setToolTip(tr("Digite parte do nome da carta, em português ou em inglês"));
+    auto *searchTimer = new QTimer(this);
+    searchTimer->setSingleShot(true);
+    searchTimer->setInterval(250); // espera a pessoa parar de digitar
+    connect(m_collectionSearch, &QLineEdit::textChanged, searchTimer, qOverload<>(&QTimer::start));
+    connect(searchTimer, &QTimer::timeout, this,
+            [this] { m_proxy->setSearchText(m_collectionSearch->text()); });
+    // 30% da largura da barra, centralizada embaixo do título
+    auto *searchRow = new QHBoxLayout;
+    searchRow->setContentsMargins(0, 0, 0, 0);
+    searchRow->addStretch(35);
+    searchRow->addWidget(m_collectionSearch, 30);
+    searchRow->addStretch(35);
+    grid->addLayout(searchRow, 1, 0, 1, 3);
     return bar;
 }
 

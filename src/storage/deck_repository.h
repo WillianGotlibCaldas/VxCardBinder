@@ -39,6 +39,10 @@ public:
     // entraram (ownedKey); a primeira vira a capa do deck.
     bool saveCards(qint64 deckId, const domain::DeckQuantities &cards, const QStringList &order);
 
+    // Ids das cartas (sem acabamento, sem repetição) de cada deck salvo, menos
+    // `exceptDeckId`. Base das sugestões "aparece junto nos seus decks".
+    QList<QStringList> loadDeckCardIds(qint64 exceptDeckId = 0) const;
+
     // Tipo de cada carta do catálogo (grupo, estágio, tipo de Treinador e de
     // Energia, ACE SPEC, Radiante e legalidade), juntando todos os idiomas.
     // Em Magic: tipo principal, cores e legalidade, do JSON da Scryfall.

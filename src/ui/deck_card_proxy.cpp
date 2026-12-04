@@ -103,6 +103,7 @@ void DeckCardProxy::setSearchText(const QString &text)
         return;
     beginFilterChange();
     m_search = trimmed;
+    m_searchKey = domain::searchKey(trimmed);
     endFilterChange(Direction::Rows);
 }
 
@@ -235,8 +236,9 @@ bool DeckCardProxy::filterAcceptsRow(int sourceRow, const QModelIndex &sourcePar
 
     if (!m_showAll && index.data(CardListModel::QuantityRole).toInt() <= 0)
         return false;
+    // Nome em qualquer idioma (português, inglês...), sem acentos
     if (!m_search.isEmpty()
-        && !index.data(Qt::DisplayRole).toString().contains(m_search, Qt::CaseInsensitive))
+        && !index.data(CardListModel::SearchKeyRole).toString().contains(m_searchKey))
         return false;
     const domain::DeckCardType type = m_contents->cardType(cardIdOf(index));
     if (m_onlyFormat && type.legality(m_contents->format()) == domain::Legality::NotLegal)

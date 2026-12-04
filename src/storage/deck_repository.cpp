@@ -217,6 +217,30 @@ domain::DeckQuantities DeckRepository::loadCards(qint64 deckId, QStringList *ord
     return cards;
 }
 
+QList<QStringList> DeckRepository::loadDeckCardIds(qint64 exceptDeckId) const
+{
+    QList<QStringList> decks;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    query.prepare(QStringLiteral(
+        "SELECT DISTINCT deck_id, card_id FROM deck_cards WHERE deck_id <> :id ORDER BY deck_id"));
+    query.bindValue(QStringLiteral(":id"), exceptDeckId);
+    if (!query.exec()) {
+        m_lastError = query.lastError().text();
+        return decks;
+    }
+    qint64 current = -1;
+    while (query.next()) {
+        const qint64 deckId = query.value(0).toLongLong();
+        if (deckId != current) {
+            decks.append(QStringList());
+            current = deckId;
+        }
+        decks.last().append(query.value(1).toString());
+    }
+    return decks;
+}
+
 bool DeckRepository::saveCards(qint64 deckId, const domain::DeckQuantities &cards, const QStringList &order)
 {
     if (!m_db.transaction()) {
@@ -285,11 +309,13 @@ domain::DeckCardTypes DeckRepository::loadMagicCardTypes() const
     domain::DeckCardTypes types;
     QSqlQuery query(m_db);
     query.setForwardOnly(true);
-    // [type_line, colors, legalities, oracle_text, card_faces] do JSON da Scryfall.
-    // Linhas sem type_line (MTGJSON) são completadas pelos outros idiomas.
+    // [type_line, colors, legalities, oracle_text, card_faces, cmc, produced_mana]
+    // do JSON da Scryfall. Linhas sem type_line (MTGJSON) são completadas pelos
+    // outros idiomas.
     if (!query.exec(QStringLiteral(
             "SELECT id, json_extract(source_json, '$.type_line', '$.colors', '$.legalities',"
-            "                                     '$.oracle_text', '$.card_faces')"
+            "                                     '$.oracle_text', '$.card_faces', '$.cmc',"
+            "                                     '$.produced_mana')"
             " FROM cards WHERE json_valid(source_json) AND json_extract(source_json, '$.type_line') IS NOT NULL"))) {
         m_lastError = query.lastError().text();
         return types;
@@ -318,6 +344,10 @@ domain::DeckCardTypes DeckRepository::loadMagicCardTypes() const
         for (auto it = legalities.begin(); it != legalities.end(); ++it)
             fields.legalities.insert(it.key(), it.value().toString());
         fields.oracleText = oracle;
+        if (extra.at(5).isDouble())
+            fields.manaValue = extra.at(5).toDouble();
+        for (const QJsonValue &color : extra.at(6).toArray())
+            fields.producedMana << color.toString();
         const domain::DeckCardType type = domain::classifyMagicCard(fields);
 
         auto it = types.find(query.value(0).toString());
@@ -337,12 +367,14 @@ domain::DeckCardTypes DeckRepository::loadCardTypes() const
     QSqlQuery query(m_db);
     query.setForwardOnly(true);
     // Um só json_extract com vários caminhos devolve um array JSON:
-    // [stage, trainerType, energyType, legal.standard, legal.expanded, types]
+    // [stage, trainerType, energyType, legal.standard, legal.expanded, types,
+    //  evolveFrom, attacks, effect, abilities]
     if (!query.exec(QStringLiteral(
             "SELECT id, category, rarity,"
             "       CASE WHEN json_valid(source_json)"
             "            THEN json_extract(source_json, '$.stage', '$.trainerType', '$.energyType',"
-            "                              '$.legal.standard', '$.legal.expanded', '$.types') END,"
+            "                              '$.legal.standard', '$.legal.expanded', '$.types',"
+            "                              '$.evolveFrom', '$.attacks', '$.effect', '$.abilities') END,"
             "       name"
             " FROM cards WHERE category IS NOT NULL AND category <> ''"))) {
         m_lastError = query.lastError().text();
@@ -368,6 +400,20 @@ domain::DeckCardTypes DeckRepository::loadCardTypes() const
         for (const QJsonValue &element : extra.at(5).toArray())
             fields.types.append(element.toString());
         fields.name = query.value(4).toString();
+        // Análise: linha de evolução, custo dos ataques e textos
+        fields.evolveFrom = extra.at(6).toString();
+        QString text = extra.at(8).toString();
+        for (const QJsonValue &attack : extra.at(7).toArray()) {
+            const QJsonObject object = attack.toObject();
+            QStringList cost;
+            for (const QJsonValue &element : object.value(QLatin1String("cost")).toArray())
+                cost << element.toString();
+            fields.attackCosts << cost;
+            text += u'\n' + object.value(QLatin1String("effect")).toString();
+        }
+        for (const QJsonValue &ability : extra.at(9).toArray())
+            text += u'\n' + ability.toObject().value(QLatin1String("effect")).toString();
+        fields.text = text;
         const domain::DeckCardType type = domain::classifyDeckCard(fields);
 
         auto it = types.find(query.value(0).toString());

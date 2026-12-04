@@ -29,10 +29,14 @@ add_library(vx_ui STATIC
     game_emblem.cpp
     menu_art.h
     menu_art.cpp
+    bar_chart.h
+    bar_chart.cpp
+    deck_analysis_view.h
+    deck_analysis_view.cpp
 )
 target_include_directories(vx_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 # Svg: símbolos de coleção, mana e tipos de carta (Magic) vêm em SVG
-target_link_libraries(vx_ui PUBLIC vx_domain vx_services Qt6::Widgets Qt6::Svg)
+target_link_libraries(vx_ui PUBLIC vx_domain vx_analysis vx_services Qt6::Widgets Qt6::Svg)
 vx_set_warnings(vx_ui)
 
 # Logos e fundos próprios de cada jogo (ver game_emblem.h: games/<id>/...)

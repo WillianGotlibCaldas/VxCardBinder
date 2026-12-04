@@ -6,6 +6,7 @@
 #include <QJsonObject>
 #include <QList>
 #include <QString>
+#include <QStringList>
 
 namespace vx::domain {
 
@@ -73,7 +74,23 @@ struct CatalogEntry
     Card card;
     QString setName;
     int setOfficialCount = 0;
+    // Nomes da carta nos outros idiomas (ex.: o inglês de uma carta exibida
+    // em português), para a busca por nome
+    QStringList otherNames;
 };
+
+// Texto para comparar na busca: minúsculas e sem acentos ("Poção" -> "pocao")
+inline QString searchKey(const QString &text)
+{
+    const QString decomposed = text.normalized(QString::NormalizationForm_D);
+    QString key;
+    key.reserve(decomposed.size());
+    for (const QChar c : decomposed) {
+        if (c.category() != QChar::Mark_NonSpacing)
+            key.append(c.toLower());
+    }
+    return key;
+}
 
 // Chave única de coleção ou carta entre idiomas: "pt/sv01", "pt/sv01-001"
 inline QString catalogKey(const QString &language, const QString &id)

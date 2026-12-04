@@ -72,6 +72,8 @@ QVariant CardListModel::data(const QModelIndex &index, int role) const
         return static_cast<int>(row.variant);
     case VariantTagRole:
         return domain::variantTag(row.variant);
+    case SearchKeyRole:
+        return row.entry < m_searchKeys.size() ? m_searchKeys.at(row.entry) : domain::searchKey(entry.card.name);
     case QuantityRole:
         return quantity(row);
     default:
@@ -150,6 +152,7 @@ void CardListModel::setEntries(QList<domain::CatalogEntry> entries, CatalogIndex
     m_entryByKey = std::move(index.byKey);
     m_entryById = std::move(index.byId);
     m_entriesByImage = std::move(index.byImage);
+    m_searchKeys = std::move(index.searchKeys);
     adoptUnknownQuantities();
     endResetModel();
 }
@@ -159,10 +162,15 @@ CatalogIndex CardListModel::buildIndex(const QList<domain::CatalogEntry> &entrie
     CatalogIndex index;
     index.byKey.reserve(entries.size());
     index.byId.reserve(entries.size());
+    index.searchKeys.reserve(entries.size());
     for (int entry = 0; entry < entries.size(); ++entry) {
         const domain::Card &card = entries.at(entry).card;
         index.byKey.insert(domain::catalogKey(card.language, card.id), entry);
         index.byId.insert(card.id, entry);
+        QString key = domain::searchKey(card.name);
+        for (const QString &other : entries.at(entry).otherNames)
+            key += u'\n' + domain::searchKey(other);
+        index.searchKeys.append(key);
         if (!card.imageUrl.isEmpty())
             index.byImage.insert(card.imageUrl, entry);
     }

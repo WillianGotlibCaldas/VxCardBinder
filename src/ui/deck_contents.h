@@ -50,6 +50,9 @@ public:
 
     const domain::DeckQuantities &cards() const { return m_cards; }
     const QStringList &order() const { return m_order; }
+    // Tipos de todas as cartas do catálogo (sugestões) e nome de cada ownedKey
+    const domain::DeckCardTypes &cardTypes() const { return m_types; }
+    QString nameOf(const QString &ownedKey) const { return m_names.value(ownedKey); }
 
 signals:
     void changed();

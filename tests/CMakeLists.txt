@@ -21,6 +21,10 @@ target_link_libraries(tst_catalog_repository PRIVATE vx_storage)
 vx_add_test(tst_magic_decks storage/tst_magic_decks.cpp)
 target_link_libraries(tst_magic_decks PRIVATE vx_storage)
 
+# Análise de deck sem IA: etiquetas, probabilidades, simulação e sugestões
+vx_add_test(tst_deck_analysis analysis/tst_deck_analysis.cpp)
+target_link_libraries(tst_deck_analysis PRIVATE vx_analysis)
+
 vx_add_test(tst_deck_repository storage/tst_deck_repository.cpp)
 target_link_libraries(tst_deck_repository PRIVATE vx_storage vx_ui)
 
