@@ -10,18 +10,97 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLinearGradient>
 #include <QLocale>
+#include <QPainter>
 #include <QPushButton>
+#include <QRadialGradient>
 #include <QScrollArea>
 #include <QShowEvent>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <utility>
 
 namespace {
 
 constexpr QSize kLogoArea(252, 128); // logo largo em arquivo ou emblema quadrado
 constexpr int kMaxColumns = 3; // mais jogos que isso: novas linhas
+constexpr int kAppLogoWidth = 520; // logo do VxCardBinder no topo
+const QColor kGlow(255, 130, 30);  // laranja da marca
+
+// Verso de carta só no contorno, girado, para os cantos do fundo
+void paintCardOutline(QPainter &painter, const QPointF &center, const QSizeF &size, qreal angle, const QColor &edge)
+{
+    painter.save();
+    painter.translate(center);
+    painter.rotate(angle);
+    const QRectF card(-size.width() / 2, -size.height() / 2, size.width(), size.height());
+    const qreal radius = size.width() * 0.07;
+    painter.setBrush(QColor(255, 255, 255, 6));
+    painter.setPen(QPen(edge, 2));
+    painter.drawRoundedRect(card, radius, radius);
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(QColor(255, 255, 255, 18), 1.5));
+    const qreal inset = size.width() * 0.07;
+    painter.drawRoundedRect(card.adjusted(inset, inset, -inset, -inset), radius * 0.7, radius * 0.7);
+    painter.restore();
+}
+
+// Faixa diagonal com brilho: várias linhas largas e fracas sob uma fina e forte
+void paintGlowStreak(QPainter &painter, const QPointF &from, const QPointF &to, qreal strength)
+{
+    for (const auto &[width, alpha] : {std::pair{28.0, 10}, std::pair{14.0, 22}, std::pair{6.0, 60}, std::pair{2.0, 200}}) {
+        QColor color = kGlow;
+        color.setAlpha(int(alpha * strength));
+        painter.setPen(QPen(color, width, Qt::SolidLine, Qt::RoundCap));
+        painter.drawLine(from, to);
+    }
+}
+
+// Fundo da tela inicial, inspirado na arte da marca: preto em degradê,
+// faixas laranja na diagonal e contornos de cartas nos cantos
+QPixmap paintHomeBackground(const QSize &size, qreal ratio)
+{
+    QPixmap pixmap(size * ratio);
+    pixmap.setDevicePixelRatio(ratio);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const QRectF box(QPointF(0, 0), QSizeF(size));
+    const qreal w = box.width();
+    const qreal h = box.height();
+
+    QLinearGradient base(box.topRight(), box.bottomLeft());
+    base.setColorAt(0, QColor(30, 30, 34));
+    base.setColorAt(0.55, QColor(12, 12, 14));
+    base.setColorAt(1, QColor(6, 6, 7));
+    painter.fillRect(box, base);
+
+    // Clarão laranja no canto de baixo à esquerda
+    QRadialGradient warm(QPointF(0, h), qMax(w, h) * 0.55);
+    QColor warmColor = kGlow;
+    warmColor.setAlpha(70);
+    warm.setColorAt(0, warmColor);
+    warm.setColorAt(1, Qt::transparent);
+    painter.fillRect(box, warm);
+
+    // Faixas na diagonal (sobem da esquerda para a direita)
+    paintGlowStreak(painter, QPointF(-w * 0.05, h * 0.78), QPointF(w * 0.42, -h * 0.05), 1.0);
+    paintGlowStreak(painter, QPointF(-w * 0.05, h * 1.02), QPointF(w * 0.30, h * 0.62), 0.6);
+    paintGlowStreak(painter, QPointF(w * 0.70, h * 1.05), QPointF(w * 1.05, h * 0.55), 0.35);
+
+    // Cartas nos cantos: duas no alto à esquerda, três embaixo à direita
+    const QSizeF card(h * 0.30, h * 0.42);
+    const QColor edge(255, 255, 255, 30);
+    QColor hot = kGlow;
+    hot.setAlpha(120);
+    paintCardOutline(painter, QPointF(w * 0.06, h * 0.16), card, -18, edge);
+    paintCardOutline(painter, QPointF(w * 0.13, h * 0.12), card, -10, edge);
+    paintCardOutline(painter, QPointF(w * 0.78, h * 0.92), card, 12, edge);
+    paintCardOutline(painter, QPointF(w * 0.86, h * 0.88), card, 8, edge);
+    paintCardOutline(painter, QPointF(w * 0.95, h * 0.84), card, 4, hot);
+    return pixmap;
+}
 
 // Rótulo que não rouba o clique do card
 QLabel *makeLabel(const QString &text, QWidget *parent)
@@ -41,12 +120,23 @@ HomeWindow::HomeWindow(QWidget *parent)
     setWindowTitle(QStringLiteral("VxCardBinder"));
     resize(1100, 720);
 
-    auto *heading = new QLabel(QStringLiteral("VxCardBinder"), this);
-    QFont headingFont = heading->font();
-    headingFont.setPointSize(headingFont.pointSize() + 16);
-    headingFont.setBold(true);
-    heading->setFont(headingFont);
+    // Logo do VxCardBinder no lugar do título; sem o recurso, o nome em texto
+    auto *heading = new QLabel(this);
+    heading->setObjectName(QStringLiteral("appLogo"));
     heading->setAlignment(Qt::AlignCenter);
+    heading->setAccessibleName(QStringLiteral("VxCardBinder"));
+    const QPixmap logo(QStringLiteral(":/vx/branding/app_logo.png"));
+    if (!logo.isNull()) {
+        QPixmap scaled = logo.scaledToWidth(qRound(kAppLogoWidth * devicePixelRatioF()), Qt::SmoothTransformation);
+        scaled.setDevicePixelRatio(devicePixelRatioF());
+        heading->setPixmap(scaled);
+    } else {
+        heading->setText(QStringLiteral("VxCardBinder"));
+        QFont headingFont = heading->font();
+        headingFont.setPointSize(headingFont.pointSize() + 16);
+        headingFont.setBold(true);
+        heading->setFont(headingFont);
+    }
 
     auto *subtitle = new QLabel(tr("Escolha o cardgame"), this);
     subtitle->setAlignment(Qt::AlignCenter);
@@ -76,6 +166,9 @@ HomeWindow::HomeWindow(QWidget *parent)
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setAlignment(Qt::AlignCenter);
+    // A área dos cards deixa ver o fundo da janela
+    scroll->viewport()->setAutoFillBackground(false);
+    centered->setAutoFillBackground(false);
 
     auto *version = new QLabel(tr("Versão %1").arg(QApplication::applicationVersion()), this);
     version->setAlignment(Qt::AlignCenter);
@@ -102,10 +195,11 @@ QPushButton *HomeWindow::createCard(const vx::foundation::LibraryInfo &info)
     card->setToolTip(tr("Abrir %1").arg(info.name));
     card->setAccessibleName(info.name);
     // Borda na cor do jogo ao passar o mouse ou com foco do teclado
-    card->setStyleSheet(QStringLiteral("QPushButton { border: 2px solid palette(mid); border-radius: 16px;"
-                                       " background: palette(base); }"
+    // Fundo escuro levemente transparente sobre a arte da janela
+    card->setStyleSheet(QStringLiteral("QPushButton { border: 2px solid rgba(255, 255, 255, 40); border-radius: 16px;"
+                                       " background: rgba(24, 24, 28, 215); }"
                                        "QPushButton:hover, QPushButton:focus { border: 3px solid %1; }"
-                                       "QPushButton:pressed { background: palette(alternate-base); }")
+                                       "QPushButton:pressed { background: rgba(40, 40, 46, 230); }")
                             .arg(accent.name()));
 
     auto *logo = new QLabel(card);
@@ -181,6 +275,16 @@ void HomeWindow::focusLibrary(const QString &libraryId)
     if (QPushButton *button = m_cards.value(libraryId)) {
         button->setFocus();
     }
+}
+
+void HomeWindow::paintEvent(QPaintEvent *event)
+{
+    Q_UNUSED(event)
+    // Refeito só quando o tamanho (ou a escala da tela) muda
+    if (m_background.deviceIndependentSize().toSize() != size() || m_background.devicePixelRatio() != devicePixelRatioF())
+        m_background = paintHomeBackground(size(), devicePixelRatioF());
+    QPainter painter(this);
+    painter.drawPixmap(0, 0, m_background);
 }
 
 void HomeWindow::showEvent(QShowEvent *event)

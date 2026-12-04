@@ -7,6 +7,7 @@
 #include "ui/game_emblem.h"
 #include "ui/menu_art.h"
 
+#include <QIcon>
 #include <QLabel>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -110,6 +111,12 @@ private slots:
     void homeHasOneCardPerGame()
     {
         HomeWindow home;
+        // Logo do programa no lugar do título e ícone embutido
+        auto *appLogo = home.findChild<QLabel *>(QStringLiteral("appLogo"));
+        QVERIFY(appLogo);
+        QVERIFY(!appLogo->pixmap().isNull());
+        QVERIFY(appLogo->text().isEmpty());
+        QVERIFY(!QIcon(QStringLiteral(":/vx/branding/app_icon.png")).pixmap(32, 32).isNull());
         for (const vx::foundation::LibraryInfo &info : vx::foundation::libraries()) {
             QPushButton *card = home.card(info.id);
             QVERIFY2(card, qPrintable(info.id));

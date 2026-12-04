@@ -36,9 +36,12 @@ target_link_libraries(vx_ui PUBLIC vx_domain vx_services Qt6::Widgets Qt6::Svg)
 vx_set_warnings(vx_ui)
 
 # Logos e fundos próprios de cada jogo (ver game_emblem.h: games/<id>/...)
+# e a marca do programa (branding/: logo da tela inicial e ícone da janela)
 qt_add_resources(vx_ui "vx_ui_games"
     PREFIX "/vx"
     FILES
         games/pokemon/logo.png
         games/magic/logo.png
+        branding/app_logo.png
+        branding/app_icon.png
 )

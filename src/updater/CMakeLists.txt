@@ -7,6 +7,7 @@ qt_add_executable(VxCardBinderUpdater WIN32
     updater_service.cpp
     progress_window.h
     progress_window.cpp
+    VxCardBinderUpdater.rc
 )
 
 target_compile_definitions(VxCardBinderUpdater PRIVATE

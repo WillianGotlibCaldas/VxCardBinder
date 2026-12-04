@@ -3,6 +3,7 @@
 #include "foundation/libraries.h"
 
 #include <QHash>
+#include <QPixmap>
 #include <QWidget>
 
 class QLabel;
@@ -35,9 +36,13 @@ signals:
 
 protected:
     void showEvent(QShowEvent *event) override;
+    // Fundo com a arte da marca (degradê escuro, faixas laranja, cartas)
+    void paintEvent(QPaintEvent *event) override;
 
 private:
     QPushButton *createCard(const vx::foundation::LibraryInfo &info);
+
+    QPixmap m_background; // refeito quando a janela muda de tamanho
 
     QHash<QString, QPushButton *> m_cards;
     QHash<QString, QLabel *> m_stats;

@@ -9,6 +9,7 @@
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QIcon>
 #include <QMessageBox>
 #include <QTimer>
 
@@ -63,6 +64,8 @@ int main(int argc, char *argv[])
     QApplication::setApplicationName(QStringLiteral("VxCardBinder"));
     QApplication::setOrganizationName(QStringLiteral("VxCardBinder"));
     QApplication::setApplicationVersion(QStringLiteral(VXCARDBINDER_VERSION));
+    // Ícone de todas as janelas (o do executável vem de VxCardBinder.rc)
+    QApplication::setWindowIcon(QIcon(QStringLiteral(":/vx/branding/app_icon.png")));
 
     // Antes das bibliotecas por jogo tudo era Pokémon e ficava na raiz:
     // leva base, imagens e downloads para a pasta da biblioteca Pokémon.
