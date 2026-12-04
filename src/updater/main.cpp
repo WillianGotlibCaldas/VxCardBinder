@@ -72,7 +72,7 @@ int main(int argc, char *argv[])
     if (parser.isSet(showOption))
         window.showAndRaise();
     else if (ProgressWindow::showOnStart())
-        window.showWithoutFocus();
+        window.showMinimizedWithoutFocus();
 
     return app.exec();
 }

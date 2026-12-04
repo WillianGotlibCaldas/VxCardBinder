@@ -5,6 +5,7 @@
 #include "foundation/app_paths.h"
 #include "storage/library_stats.h"
 #include "ui/game_emblem.h"
+#include "ui/menu_art.h"
 
 #include <QLabel>
 #include <QPushButton>
@@ -22,6 +23,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <algorithm>
 #include <memory>
 
 // Troca de biblioteca (Arquivo > Biblioteca) sem reiniciar: cada jogo com base
@@ -158,6 +160,41 @@ private slots:
         QVERIFY2(text.contains(QStringLiteral("1 deck")), qPrintable(text));
         QVERIFY2(text.contains(QStringLiteral("3 cartas na coleção")), qPrintable(text));
         QVERIFY2(text.contains(QStringLiteral("2 diferentes")), qPrintable(text));
+    }
+
+    // Menu do jogo: logo no topo (arquivo do Pokémon; emblema e nome no Magic)
+    // e as áreas Decks e Coleção com fundo próprio
+    void gameMenuShowsLogoAndArt()
+    {
+        QVERIFY(vx::ui::hasLogoFile(QStringLiteral("pokemon")));
+        QVERIFY(vx::ui::hasLogoFile(QStringLiteral("magic")));
+        QVERIFY(!vx::ui::hasLogoFile(QStringLiteral("jogo-sem-logo")));
+        QVERIFY(!vx::ui::gameLogo(QStringLiteral("jogo-sem-logo"), QStringLiteral("Jogo"), Qt::blue, QSize(96, 96)).isNull());
+
+        LibrarySwitcher switcher;
+        QVERIFY(switcher.switchTo(QStringLiteral("pokemon")));
+        MainWindow *window = switcher.current()->window();
+        auto *logo = window->findChild<QLabel *>(QStringLiteral("menuLogo"));
+        QVERIFY(logo);
+        QCOMPARE(logo->pixmap().deviceIndependentSize().toSize(), QSize(440, 200));
+        QVERIFY(window->findChild<QPushButton *>(QStringLiteral("menuEntryDecks")));
+        QVERIFY(window->findChild<QPushButton *>(QStringLiteral("menuEntryCollection")));
+
+        // Início é um ícone de casa, sem texto
+        auto *home = window->findChild<QPushButton *>(QStringLiteral("homeButton"));
+        QVERIFY(home);
+        QVERIFY(home->text().isEmpty());
+        QVERIFY(!home->icon().isNull());
+
+        QVERIFY(switcher.switchTo(QStringLiteral("magic")));
+        window = switcher.current()->window();
+        logo = window->findChild<QLabel *>(QStringLiteral("menuLogo"));
+        QVERIFY(logo);
+        QCOMPARE(logo->pixmap().deviceIndependentSize().toSize(), QSize(440, 200));
+
+        // Arte desenhada (sem arquivo) não fica vazia
+        const QImage art = vx::ui::menuArt(vx::ui::MenuArt::Decks, QStringLiteral("magic"), Qt::red, QSize(200, 120)).toImage();
+        QVERIFY(art.pixelColor(100, 60).alpha() > 0);
     }
 
     void statsTextWording()

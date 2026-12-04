@@ -162,15 +162,19 @@ bool ProgressWindow::showOnStart()
     return QSettings().value(kShowOnStartKey, true).toBool();
 }
 
-void ProgressWindow::showWithoutFocus()
+void ProgressWindow::showMinimizedWithoutFocus()
 {
-    // Canto inferior direito, sem roubar o foco da janela do catálogo
+    // Abre minimizada, sem roubar o foco da janela do catálogo; restaurada,
+    // fica no canto inferior direito
     if (const QScreen *screen = QGuiApplication::primaryScreen()) {
         const QRect area = screen->availableGeometry();
         move(area.right() - width() - 24, area.bottom() - height() - 48);
     }
+    // showMinimized() direto não basta: o Windows mostra normal a primeira
+    // janela do processo. Mostra sem ativar e minimiza em seguida.
     setAttribute(Qt::WA_ShowWithoutActivating, true);
     show();
+    setWindowState(windowState() | Qt::WindowMinimized);
     setAttribute(Qt::WA_ShowWithoutActivating, false);
 }
 

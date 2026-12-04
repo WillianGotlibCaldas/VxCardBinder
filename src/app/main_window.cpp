@@ -66,7 +66,7 @@ MainWindow::MainWindow(const vx::foundation::LibraryInfo &library,
     , m_collection(collection)
     , m_images(images)
     , m_pages(new QStackedWidget(this))
-    , m_mainMenu(new MainMenu(this))
+    , m_mainMenu(new MainMenu(library, this))
     , m_collectionPage(new QSplitter(Qt::Horizontal, this))
     , m_sourcesPage(new SourcesPage(hasSources, this))
     , m_navigationBar(nullptr)

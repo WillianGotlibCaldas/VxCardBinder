@@ -20,7 +20,7 @@
 
 namespace {
 
-constexpr int kLogoSize = 128;
+constexpr QSize kLogoArea(252, 128); // logo largo em arquivo ou emblema quadrado
 constexpr int kMaxColumns = 3; // mais jogos que isso: novas linhas
 
 // Rótulo que não rouba o clique do card
@@ -112,7 +112,7 @@ QPushButton *HomeWindow::createCard(const vx::foundation::LibraryInfo &info)
     logo->setObjectName(QStringLiteral("gameLogo_%1").arg(info.id));
     logo->setAlignment(Qt::AlignCenter);
     logo->setAttribute(Qt::WA_TransparentForMouseEvents);
-    logo->setPixmap(vx::ui::gameLogo(info.id, info.name, accent, kLogoSize, devicePixelRatioF()));
+    logo->setPixmap(vx::ui::gameLogo(info.id, info.name, accent, kLogoArea, devicePixelRatioF()));
 
     QLabel *name = makeLabel(info.name, card);
     QFont nameFont = name->font();

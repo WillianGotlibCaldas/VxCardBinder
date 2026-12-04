@@ -27,8 +27,18 @@ add_library(vx_ui STATIC
     type_icon.cpp
     game_emblem.h
     game_emblem.cpp
+    menu_art.h
+    menu_art.cpp
 )
 target_include_directories(vx_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 # Svg: símbolos de coleção, mana e tipos de carta (Magic) vêm em SVG
 target_link_libraries(vx_ui PUBLIC vx_domain vx_services Qt6::Widgets Qt6::Svg)
 vx_set_warnings(vx_ui)
+
+# Logos e fundos próprios de cada jogo (ver game_emblem.h: games/<id>/...)
+qt_add_resources(vx_ui "vx_ui_games"
+    PREFIX "/vx"
+    FILES
+        games/pokemon/logo.png
+        games/magic/logo.png
+)

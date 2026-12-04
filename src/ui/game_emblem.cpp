@@ -13,24 +13,28 @@
 
 namespace vx::ui {
 
-namespace {
-
-// Arquivo de logo do jogo, se houver (ver game_emblem.h)
-QString logoFile(const QString &gameId)
+QString gameAssetFile(const QString &gameId, const QString &baseName)
 {
     const QStringList folders = {
         QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("games/%1").arg(gameId)),
         QStringLiteral(":/vx/games/%1").arg(gameId),
     };
     for (const QString &folder : folders) {
-        for (const QString &file : {QStringLiteral("logo.svg"), QStringLiteral("logo.png")}) {
-            const QString path = folder + QLatin1Char('/') + file;
+        for (const char *extension : {"svg", "png", "jpg"}) {
+            const QString path = QStringLiteral("%1/%2.%3").arg(folder, baseName, QLatin1String(extension));
             if (QFileInfo::exists(path))
                 return path;
         }
     }
     return {};
 }
+
+bool hasLogoFile(const QString &gameId)
+{
+    return !gameAssetFile(gameId, QStringLiteral("logo")).isEmpty();
+}
+
+namespace {
 
 // Desenha o arquivo centrado no quadrado, sem distorcer
 bool paintLogoFile(QPainter &painter, const QString &path, const QRectF &box)
@@ -143,28 +147,31 @@ QString gameInitials(const QString &name)
     return initials.isEmpty() ? QStringLiteral("?") : initials;
 }
 
-QPixmap gameLogo(const QString &gameId, const QString &name, const QColor &accent, int size,
+QPixmap gameLogo(const QString &gameId, const QString &name, const QColor &accent, const QSize &size,
                  qreal devicePixelRatio)
 {
     const qreal ratio = qMax(1.0, devicePixelRatio);
-    QPixmap pixmap(QSize(size, size) * ratio);
+    QPixmap pixmap(size * ratio);
     pixmap.setDevicePixelRatio(ratio);
     pixmap.fill(Qt::transparent);
 
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing);
-    const QRectF box(0, 0, size, size);
+    const QRectF box(QPointF(0, 0), QSizeF(size));
 
-    const QString file = logoFile(gameId);
+    const QString file = gameAssetFile(gameId, QStringLiteral("logo"));
     if (!file.isEmpty() && paintLogoFile(painter, file, box))
         return pixmap;
 
+    // Emblema desenhado: quadrado no centro da área
+    const qreal side = qMin(box.width(), box.height());
+    const QRectF square(box.center() - QPointF(side / 2, side / 2), QSizeF(side, side));
     if (gameId == QLatin1String("pokemon"))
-        paintPokemon(painter, box, accent);
+        paintPokemon(painter, square, accent);
     else if (gameId == QLatin1String("magic"))
-        paintMagic(painter, box, accent);
+        paintMagic(painter, square, accent);
     else
-        paintInitials(painter, box, accent, name);
+        paintInitials(painter, square, accent, name);
     return pixmap;
 }
 

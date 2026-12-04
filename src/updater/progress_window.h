@@ -43,7 +43,8 @@ public:
 
     // Configuração "Mostrar ao iniciar"
     static bool showOnStart();
-    void showWithoutFocus();
+    // Ao abrir pelo VxCardBinder: minimizada, sem tirar o foco do catálogo
+    void showMinimizedWithoutFocus();
     void showAndRaise();
 
 signals:
