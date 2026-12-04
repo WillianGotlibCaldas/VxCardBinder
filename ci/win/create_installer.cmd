@@ -1,10 +1,14 @@
 @echo off
 rem Gera o instalador do VxCardBinder para Windows (Inno Setup).
 rem Uso: ci\win\create_installer.cmd [numero_do_build]
-rem  1. Compila o preset "release" (CMake + Ninja, MSVC)
-rem  2. Copia o VxCardBinder.exe e roda o windeployqt (DLLs e plugins do Qt)
-rem  3. Junta LICENSE, README e o Visual C++ Redistributable
-rem  4. Chama o ISCC com VxCardBinder.iss; o instalador sai em ci\win\Output
+rem  1. Compila o preset "release" (CMake + Ninja, MSVC): programa e atualizador
+rem  2. Refaz installer_contents\app: os dois .exe + windeployqt (DLLs e
+rem     plugins do Qt), README e LICENSE
+rem  3. Junta a LICENSE e o Visual C++ Redistributable ao lado do .iss
+rem  4. Chama o ISCC com installer_contents\VxCardBinder.iss; o instalador sai
+rem     em ci\win\Output
+rem installer_contents guarda arquivos versionados (VxCardBinder.iss, ícone e
+rem imagens): o script só apaga e recria a subpasta app\ (ignorada pelo git).
 rem Rode num "x64 Native Tools Command Prompt" ou deixe o script achar o vcvars64.
 
 setlocal enableextensions
@@ -15,13 +19,23 @@ if "%BUILD_NUMBER%"=="" set "BUILD_NUMBER=0"
 set "SCRIPT_DIR=%~dp0"
 for %%i in ("%SCRIPT_DIR%..\..") do set "SRC_DIR=%%~fi"
 set "QT_DIR=C:\Qt\6.12.0\msvc2022_64"
-set "CMAKE=C:\Qt\Tools\CMake_64\bin\cmake.exe"
 set "BIN_DIR=%SRC_DIR%\build\release\bin"
 set "STAGE=%SCRIPT_DIR%installer_contents"
+set "APP=%STAGE%\app"
+
+if not exist "%STAGE%\VxCardBinder.iss" (
+    echo %STAGE%\VxCardBinder.iss nao encontrado.
+    exit /b 1
+)
 
 rem --- Ambiente do MSVC ---
 if not defined VCToolsRedistDir (
-    for /f "usebackq delims=" %%v in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VS_DIR=%%v"
+    for /f "usebackq delims=" %%v in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath 2^>nul`) do set "VS_DIR=%%v"
+)
+if not defined VCToolsRedistDir if not defined VS_DIR (
+    for /d %%v in ("%ProgramFiles%\Microsoft Visual Studio\*") do (
+        for /d %%e in ("%%v\*") do if exist "%%e\VC\Auxiliary\Build\vcvars64.bat" set "VS_DIR=%%e"
+    )
 )
 if not defined VCToolsRedistDir (
     if not defined VS_DIR (
@@ -37,22 +51,25 @@ if not defined VCToolsRedistDir (
 
 rem --- Build release ---
 pushd "%SRC_DIR%"
-"%CMAKE%" --preset release || (popd & exit /b 1)
-"%CMAKE%" --build --preset release --target VxCardBinder || (popd & exit /b 1)
+cmake --preset release || (popd & exit /b 1)
+cmake --build --preset release --target VxCardBinder VxCardBinderUpdater || (popd & exit /b 1)
 popd
 
-rem --- Pasta do instalador ---
-if exist "%STAGE%" rmdir /s /q "%STAGE%"
-mkdir "%STAGE%\app" || exit /b 1
-copy /y "%SCRIPT_DIR%VxCardBinder.iss" "%STAGE%\" >nul || exit /b 1
-copy /y "%SRC_DIR%\src\app\VxCardBinder.ico" "%STAGE%\" >nul || exit /b 1
+rem --- Pasta app\ refeita do zero (só ela; o resto de installer_contents fica) ---
+if exist "%APP%" rmdir /s /q "%APP%"
+if exist "%APP%" (
+    echo Nao foi possivel limpar %APP%: feche programas ou janelas abertos nessa pasta.
+    exit /b 1
+)
+mkdir "%APP%" || exit /b 1
+copy /y "%BIN_DIR%\VxCardBinder.exe" "%APP%\" >nul || exit /b 1
+copy /y "%BIN_DIR%\VxCardBinderUpdater.exe" "%APP%\" >nul || exit /b 1
+"%QT_DIR%\bin\windeployqt.exe" --release --no-compiler-runtime --no-system-d3d-compiler --no-opengl-sw "%APP%\VxCardBinder.exe" "%APP%\VxCardBinderUpdater.exe" || exit /b 1
+copy /y "%SRC_DIR%\README.md" "%APP%\" >nul
+copy /y "%SRC_DIR%\LICENSE" "%APP%\LICENSE.txt" >nul
+
+rem --- Licença e Visual C++ Redistributable ao lado do .iss ---
 copy /y "%SRC_DIR%\LICENSE" "%STAGE%\LICENSE.txt" >nul || exit /b 1
-
-copy /y "%BIN_DIR%\VxCardBinder.exe" "%STAGE%\app\" >nul || exit /b 1
-"%QT_DIR%\bin\windeployqt.exe" --release --no-compiler-runtime --no-system-d3d-compiler --no-opengl-sw "%STAGE%\app\VxCardBinder.exe" || exit /b 1
-copy /y "%SRC_DIR%\README.md" "%STAGE%\app\" >nul
-copy /y "%SRC_DIR%\LICENSE" "%STAGE%\app\LICENSE.txt" >nul
-
 copy /y "%VCToolsRedistDir%vc_redist.x64.exe" "%STAGE%\" >nul || (
     echo vc_redist.x64.exe nao encontrado em %VCToolsRedistDir%
     exit /b 1
