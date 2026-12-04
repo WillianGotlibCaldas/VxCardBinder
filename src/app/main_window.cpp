@@ -434,7 +434,13 @@ QWidget *MainWindow::createCollectionBar()
     connect(m_collectionSearch, &QLineEdit::textChanged, searchTimer, qOverload<>(&QTimer::start));
     connect(searchTimer, &QTimer::timeout, this,
             [this] { m_proxy->setSearchText(m_collectionSearch->text()); });
-    grid->addWidget(m_collectionSearch, 1, 0, 1, 3);
+    // 30% da largura da barra, centralizada embaixo do título
+    auto *searchRow = new QHBoxLayout;
+    searchRow->setContentsMargins(0, 0, 0, 0);
+    searchRow->addStretch(35);
+    searchRow->addWidget(m_collectionSearch, 30);
+    searchRow->addStretch(35);
+    grid->addLayout(searchRow, 1, 0, 1, 3);
     return bar;
 }
 
