@@ -15,4 +15,6 @@ signals:
     void collectionRequested();
     void deckRequested();
     void sourcesRequested();
+    // Volta para a tela inicial, com os cards de cada cardgame
+    void homeRequested();
 };

@@ -40,6 +40,8 @@ qt_add_executable(VxCardBinder WIN32
     main_window.cpp
     main_menu.h
     main_menu.cpp
+    home_window.h
+    home_window.cpp
     deck_list_page.h
     deck_list_page.cpp
     deck_editor_page.h

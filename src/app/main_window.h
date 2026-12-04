@@ -98,6 +98,8 @@ signals:
     void priorityCardsChanged(const QStringList &cardIds);
     // Menu Arquivo > Biblioteca: o usuário escolheu outra biblioteca
     void libraryRequested(const QString &libraryId);
+    // Arquivo > Início ou "‹ Início" no menu: volta à escolha do cardgame
+    void homeRequested();
     // Menu Arquivo > Progresso da atualização: mostra a janela do atualizador
     void updaterProgressRequested();
 

@@ -20,7 +20,10 @@
 #include <QMessageBox>
 #include <QNetworkAccessManager>
 #include <QSettings>
+#include <QThread>
 #include <QTimer>
+
+#include <utility>
 
 namespace {
 
@@ -155,6 +158,35 @@ void LibrarySession::start()
         updater->start();
 }
 
+void LibrarySession::stopAsync(std::function<void()> stopped)
+{
+    Parts &parts = *m_parts;
+    parts.updater.reset();
+    parts.window->hide();
+    // O que as threads ainda entregarem não chega à janela nem às imagens
+    parts.loader->disconnect();
+    parts.imageThread->disconnect();
+    QObject::disconnect(parts.images.get(), nullptr, parts.imageThread.get(), nullptr);
+
+    auto pending = std::make_shared<int>(2);
+    auto threadDone = [pending, stopped = std::move(stopped)] {
+        if (--*pending == 0)
+            stopped();
+    };
+    for (QThread *thread : {static_cast<QThread *>(parts.loader.get()), static_cast<QThread *>(parts.imageThread.get())}) {
+        // Uma vez por thread, mesmo se ela terminar entre a ligação e a checagem
+        auto once = std::make_shared<bool>(false);
+        auto finish = [once, threadDone] {
+            if (!std::exchange(*once, true))
+                threadDone();
+        };
+        QObject::connect(thread, &QThread::finished, thread, finish, Qt::QueuedConnection);
+        thread->quit();
+        if (thread->isFinished())
+            finish();
+    }
+}
+
 LibrarySwitcher::LibrarySwitcher(QObject *parent)
     : QObject(parent)
 {
@@ -167,7 +199,7 @@ QString LibrarySwitcher::savedLibraryId()
     return vx::foundation::libraryOrDefault(QSettings().value(kCurrentLibraryKey).toString()).id;
 }
 
-bool LibrarySwitcher::switchTo(const QString &libraryId)
+bool LibrarySwitcher::switchTo(const QString &libraryId, const QByteArray &geometry)
 {
     const vx::foundation::LibraryInfo &info = vx::foundation::libraryOrDefault(libraryId);
     MainWindow *oldWindow = m_session ? m_session->window() : nullptr;
@@ -177,6 +209,7 @@ bool LibrarySwitcher::switchTo(const QString &libraryId)
     if (oldWindow && !oldWindow->confirmLeave())
         return false;
 
+    finishClosing(info.id);
     QString error;
     std::unique_ptr<LibrarySession> next = LibrarySession::open(info, &error);
     if (!next) {
@@ -188,14 +221,56 @@ bool LibrarySwitcher::switchTo(const QString &libraryId)
     MainWindow *window = next->window();
     if (oldWindow)
         window->restoreGeometry(oldWindow->saveGeometry());
-    // A troca roda depois que o menu da janela atual terminar o evento,
-    // pois a janela atual é destruída nela
+    else if (!geometry.isEmpty())
+        window->restoreGeometry(geometry);
+    // A troca (e a volta ao início) roda depois que o menu da janela atual
+    // terminar o evento, pois a janela atual é destruída nela
     connect(window, &MainWindow::libraryRequested, this, [this](const QString &id) {
         QTimer::singleShot(0, this, [this, id] { switchTo(id); });
     });
+    connect(window, &MainWindow::homeRequested, this, [this] {
+        QTimer::singleShot(0, this, [this] { goHome(); });
+    });
     window->show();
     next->start();
-    m_session = std::move(next); // fecha a biblioteca anterior
+    // A anterior fecha em segundo plano (pode estar no meio de uma leitura)
+    std::unique_ptr<LibrarySession> previous = std::exchange(m_session, std::move(next));
+    if (previous)
+        retire(std::move(previous));
     QSettings().setValue(kCurrentLibraryKey, info.id);
+    return true;
+}
+
+void LibrarySwitcher::retire(std::unique_ptr<LibrarySession> session)
+{
+    LibrarySession *raw = session.get();
+    m_closing.push_back(std::move(session));
+    raw->stopAsync([this, raw] {
+        // Destrói fora do sinal da própria thread
+        QTimer::singleShot(0, this, [this, raw] {
+            std::erase_if(m_closing, [raw](const std::unique_ptr<LibrarySession> &each) { return each.get() == raw; });
+        });
+    });
+}
+
+void LibrarySwitcher::finishClosing(const QString &libraryId)
+{
+    // Destruir espera as threads terminarem (a leitura em andamento acaba)
+    std::erase_if(m_closing, [&libraryId](const std::unique_ptr<LibrarySession> &each) {
+        return each->info().id == libraryId;
+    });
+}
+
+bool LibrarySwitcher::goHome()
+{
+    if (!m_session)
+        return true;
+    MainWindow *window = m_session->window();
+    if (!window->confirmLeave())
+        return false;
+    // A tela inicial aparece antes: com ela visível, fechar a última janela
+    // da biblioteca não encerra o programa
+    emit homeRequested(window->saveGeometry());
+    retire(std::move(m_session));
     return true;
 }

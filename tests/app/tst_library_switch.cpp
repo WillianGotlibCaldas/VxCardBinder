@@ -1,7 +1,17 @@
+#include "home_window.h"
 #include "library_session.h"
 #include "main_window.h"
 
 #include "foundation/app_paths.h"
+#include "storage/library_stats.h"
+#include "ui/game_emblem.h"
+
+#include <QLabel>
+#include <QPushButton>
+#include <QRegularExpression>
+#include <QSignalSpy>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 
 #include <QAction>
 #include <QApplication>
@@ -92,6 +102,104 @@ private slots:
         pokemon->trigger();
         QTRY_COMPARE(switcher.current()->info().id, QStringLiteral("pokemon"));
         QVERIFY(switcher.current()->window()->isVisible());
+    }
+
+    // Tela inicial: um card por cardgame da lista, com logo, nome e números
+    void homeHasOneCardPerGame()
+    {
+        HomeWindow home;
+        for (const vx::foundation::LibraryInfo &info : vx::foundation::libraries()) {
+            QPushButton *card = home.card(info.id);
+            QVERIFY2(card, qPrintable(info.id));
+            auto *logo = card->findChild<QLabel *>(QStringLiteral("gameLogo_%1").arg(info.id));
+            QVERIFY(logo);
+            QVERIFY(!logo->pixmap().isNull());
+        }
+        QCOMPARE(home.findChildren<QPushButton *>(QRegularExpression(QStringLiteral("^gameCard_"))).size(),
+                 vx::foundation::libraries().size());
+
+        // Biblioteca nunca aberta: sem base, sem números
+        home.refresh();
+        auto *stats = home.findChild<QLabel *>(QStringLiteral("gameStats_magic"));
+        QVERIFY(stats);
+        QCOMPARE(stats->text(), QStringLiteral("Ainda não aberta"));
+        QVERIFY(!QFileInfo::exists(vx::foundation::databaseFilePath(QStringLiteral("magic"))));
+    }
+
+    void homeShowsDecksAndCollection()
+    {
+        {
+            // Cria a base e grava 1 deck e 3 cópias de 2 cartas
+            LibrarySwitcher switcher;
+            QVERIFY(switcher.switchTo(QStringLiteral("pokemon")));
+        }
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), QStringLiteral("seed"));
+            db.setDatabaseName(vx::foundation::databaseFilePath(QStringLiteral("pokemon")));
+            QVERIFY(db.open());
+            QSqlQuery query(db);
+            QVERIFY(query.exec(QStringLiteral("INSERT INTO decks (name) VALUES ('Teste')")));
+            QVERIFY(query.exec(QStringLiteral("INSERT INTO owned_cards (card_id, variant, quantity)"
+                                              " VALUES ('a', 1, 2), ('b', 1, 1)")));
+            db.close();
+        }
+        QSqlDatabase::removeDatabase(QStringLiteral("seed"));
+
+        const vx::storage::LibraryStats stats =
+            vx::storage::readLibraryStats(vx::foundation::databaseFilePath(QStringLiteral("pokemon")));
+        QVERIFY(stats.exists);
+        QCOMPARE(stats.decks, 1);
+        QCOMPARE(stats.ownedCopies, 3);
+        QCOMPARE(stats.ownedCards, 2);
+
+        HomeWindow home;
+        home.refresh();
+        const QString text = home.findChild<QLabel *>(QStringLiteral("gameStats_pokemon"))->text();
+        QVERIFY2(text.contains(QStringLiteral("1 deck")), qPrintable(text));
+        QVERIFY2(text.contains(QStringLiteral("3 cartas na coleção")), qPrintable(text));
+        QVERIFY2(text.contains(QStringLiteral("2 diferentes")), qPrintable(text));
+    }
+
+    void statsTextWording()
+    {
+        QCOMPARE(HomeWindow::statsText(true, 0, 0, 0), QStringLiteral("0 decks\nNenhuma carta na coleção"));
+        QCOMPARE(HomeWindow::statsText(true, 2, 1, 1), QStringLiteral("2 decks\n1 carta na coleção"));
+        QCOMPARE(HomeWindow::statsText(true, 1, 5, 5), QStringLiteral("1 deck\n5 cartas na coleção"));
+        QCOMPARE(vx::ui::gameInitials(QStringLiteral("Lorcana")), QStringLiteral("L"));
+        QCOMPARE(vx::ui::gameInitials(QStringLiteral("One Piece")), QStringLiteral("OP"));
+    }
+
+    // Card escolhido abre a biblioteca; "Início" fecha e pede a tela inicial
+    void cardOpensLibraryAndHomeReturns()
+    {
+        LibrarySwitcher switcher;
+        HomeWindow home;
+        connect(&home, &HomeWindow::libraryChosen, &switcher, [&switcher, &home](const QString &id) {
+            if (switcher.switchTo(id, home.saveGeometry()))
+                home.hide();
+        });
+        QSignalSpy homeSpy(&switcher, &LibrarySwitcher::homeRequested);
+        connect(&switcher, &LibrarySwitcher::homeRequested, &home, [&home] { home.show(); });
+        home.show();
+
+        home.card(QStringLiteral("magic"))->click();
+        QVERIFY(switcher.current());
+        QCOMPARE(switcher.current()->info().id, QStringLiteral("magic"));
+        QVERIFY(!home.isVisible());
+
+        // Botão "‹ Início" do menu da biblioteca
+        auto *back = switcher.current()->window()->findChild<QPushButton *>(QStringLiteral("homeButton"));
+        QVERIFY(back);
+        back->click();
+        QTRY_COMPARE(homeSpy.count(), 1);
+        QVERIFY(!switcher.current());
+        QVERIFY(home.isVisible());
+        // A biblioteca fecha em segundo plano, sem travar a tela inicial
+        QTRY_COMPARE(switcher.closingCount(), 0);
+
+        // Outra biblioteca a partir da tela inicial
+        home.card(QStringLiteral("pokemon"))->click();
+        QCOMPARE(switcher.current()->info().id, QStringLiteral("pokemon"));
     }
 
     void unknownLibraryOpensDefault()

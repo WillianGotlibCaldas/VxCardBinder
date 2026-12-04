@@ -164,6 +164,7 @@ MainWindow::MainWindow(const vx::foundation::LibraryInfo &library,
     connect(m_mainMenu, &MainMenu::collectionRequested, this, &MainWindow::showCollection);
     connect(m_mainMenu, &MainMenu::deckRequested, this, &MainWindow::showDeck);
     connect(m_mainMenu, &MainMenu::sourcesRequested, this, &MainWindow::showSources);
+    connect(m_mainMenu, &MainMenu::homeRequested, this, &MainWindow::homeRequested);
 
     statusBar()->addPermanentWidget(m_countLabel);
 
@@ -310,6 +311,8 @@ void MainWindow::createMenuBar()
 {
     // Arquivo > Biblioteca: uma opção por cardgame, marcada a aberta
     QMenu *fileMenu = menuBar()->addMenu(tr("&Arquivo"));
+    // Início: fecha a biblioteca e volta à escolha do cardgame
+    fileMenu->addAction(tr("&Início"), this, &MainWindow::homeRequested);
     QMenu *libraryMenu = fileMenu->addMenu(tr("&Biblioteca"));
     auto *group = new QActionGroup(this);
     group->setExclusive(true);

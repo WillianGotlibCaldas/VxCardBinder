@@ -38,6 +38,7 @@ vx_add_test(tst_library_switch app/tst_library_switch.cpp
     ${PROJECT_SOURCE_DIR}/src/app/updater_client.cpp
     ${PROJECT_SOURCE_DIR}/src/app/main_window.cpp
     ${PROJECT_SOURCE_DIR}/src/app/main_menu.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/home_window.cpp
     ${PROJECT_SOURCE_DIR}/src/app/deck_list_page.cpp
     ${PROJECT_SOURCE_DIR}/src/app/deck_editor_page.cpp)
 target_link_libraries(tst_library_switch PRIVATE vx_app_core)

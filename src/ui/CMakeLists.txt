@@ -25,6 +25,8 @@ add_library(vx_ui STATIC
     magic_rarity.cpp
     type_icon.h
     type_icon.cpp
+    game_emblem.h
+    game_emblem.cpp
 )
 target_include_directories(vx_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 # Svg: símbolos de coleção, mana e tipos de carta (Magic) vêm em SVG

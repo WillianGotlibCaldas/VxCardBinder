@@ -2,6 +2,7 @@
 
 #include <QList>
 #include <QString>
+#include <QtGlobal>
 
 namespace vx::foundation {
 
@@ -11,6 +12,8 @@ struct LibraryInfo
 {
     QString id;   // "pokemon", "magic"
     QString name; // nome exibido no menu Arquivo e no título da janela
+    // Cor do jogo na tela inicial (0xRRGGBB): borda do card e emblema padrão
+    quint32 accentRgb = 0x607080;
 };
 
 // Bibliotecas conhecidas, na ordem do menu.

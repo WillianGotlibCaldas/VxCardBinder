@@ -74,9 +74,18 @@ MainMenu::MainMenu(QWidget *parent)
     entries->addWidget(collection);
     entries->addStretch();
 
+    // Início: volta à escolha do cardgame, no canto de cima
+    auto *home = new QPushButton(tr("‹ Início"), this);
+    home->setObjectName(QStringLiteral("homeButton"));
+    home->setFlat(true);
+    home->setCursor(Qt::PointingHandCursor);
+    home->setToolTip(tr("Voltar à escolha do cardgame"));
+    connect(home, &QPushButton::clicked, this, &MainMenu::homeRequested);
+
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(48, 48, 48, 48);
     layout->setSpacing(48);
+    layout->addWidget(home, 0, Qt::AlignLeft | Qt::AlignTop);
     layout->addStretch();
     layout->addWidget(heading);
     layout->addLayout(entries);

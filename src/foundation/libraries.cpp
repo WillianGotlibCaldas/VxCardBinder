@@ -5,8 +5,10 @@ namespace vx::foundation {
 const QList<LibraryInfo> &libraries()
 {
     static const QList<LibraryInfo> list = {
-        {QStringLiteral("pokemon"), QStringLiteral("Pokémon")},
-        {QStringLiteral("magic"), QStringLiteral("Magic: The Gathering")},
+        // Novo cardgame: uma linha aqui (e o módulo em createGameServices).
+        // A tela inicial ganha o card dele sozinha.
+        {QStringLiteral("pokemon"), QStringLiteral("Pokémon"), 0xE3350D},
+        {QStringLiteral("magic"), QStringLiteral("Magic: The Gathering"), 0x8C5A2B},
     };
     return list;
 }

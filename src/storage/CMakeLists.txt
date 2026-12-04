@@ -11,6 +11,8 @@ add_library(vx_storage STATIC
     collection_repository.cpp
     deck_repository.h
     deck_repository.cpp
+    library_stats.h
+    library_stats.cpp
 )
 target_include_directories(vx_storage PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(vx_storage PUBLIC vx_domain Qt6::Core Qt6::Sql)

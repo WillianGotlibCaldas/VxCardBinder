@@ -1,3 +1,4 @@
+#include "home_window.h"
 #include "library_session.h"
 
 #include "foundation/app_paths.h"
@@ -79,10 +80,23 @@ int main(int argc, char *argv[])
     // 50 ms (a thread da janela deixou de atender eventos por esse tempo)
     StallWatch stallWatch(qEnvironmentVariable("VX_STALL_LOG"));
 
-    // Uma biblioteca aberta por vez; troca pelo menu Arquivo
+    // Abre na tela inicial: um card por cardgame. Escolhido um, a biblioteca
+    // dele abre no lugar da tela inicial (uma por vez; troca pelo menu
+    // Arquivo); "Início" fecha a biblioteca e mostra a tela inicial de novo.
     LibrarySwitcher switcher;
-    if (!switcher.switchTo(LibrarySwitcher::savedLibraryId()))
-        return 1;
+    HomeWindow home;
+    QObject::connect(&home, &HomeWindow::libraryChosen, &switcher, [&switcher, &home](const QString &id) {
+        if (switcher.switchTo(id, home.saveGeometry()))
+            home.hide();
+    });
+    QObject::connect(&switcher, &LibrarySwitcher::homeRequested, &home, [&home](const QByteArray &geometry) {
+        home.restoreGeometry(geometry);
+        home.focusLibrary(LibrarySwitcher::savedLibraryId());
+        home.show();
+        home.activateWindow();
+    });
+    home.focusLibrary(LibrarySwitcher::savedLibraryId());
+    home.show();
 
     return app.exec();
 }
