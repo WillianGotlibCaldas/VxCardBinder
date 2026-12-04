@@ -2,7 +2,8 @@
 
 Catálogo e fichário virtual de cartas colecionáveis (TCG: Pokémon, Magic, Yu-Gi-Oh e outros) para Windows.
 
-> **Status:** planejamento. Ainda não há código.
+> **Status:** em desenvolvimento. Bibliotecas de Pokémon e Magic: The Gathering,
+> cada uma com base própria; troca em **Arquivo › Biblioteca**.
 
 ## Ideia
 

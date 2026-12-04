@@ -279,6 +279,36 @@ private slots:
         QCOMPARE(proxy.rowCount(), 0);
     }
 
+    void searchByNameInAnyLanguage()
+    {
+        vx::domain::CatalogEntry elves = makeEntry(QStringLiteral("pt"), QStringLiteral("X1-001"));
+        elves.card.name = QStringLiteral("Elfos de Llanowar");
+        elves.otherNames = {QStringLiteral("Llanowar Elves")};
+        vx::domain::CatalogEntry potion = makeEntry(QStringLiteral("pt"), QStringLiteral("X1-002"));
+        potion.card.name = QStringLiteral("Poção");
+        potion.otherNames = {QStringLiteral("Potion")};
+        CardListModel model;
+        model.setEntries({elves, potion});
+
+        vx::ui::CardFilterProxy proxy;
+        proxy.setSourceModel(&model);
+        proxy.setSetId(vx::ui::CardFilterProxy::kAllSets);
+        QCOMPARE(proxy.rowCount(), 2);
+
+        auto only = [&](const QString &text) {
+            proxy.setSearchText(text);
+            return proxy.rowCount() == 1 ? proxy.index(0, 0).data(CardListModel::CardIdRole).toString() : QString();
+        };
+        QCOMPARE(only(QStringLiteral("elfos")), QStringLiteral("X1-001"));        // português
+        QCOMPARE(only(QStringLiteral("LLANOWAR ELV")), QStringLiteral("X1-001")); // inglês, caixa alta
+        QCOMPARE(only(QStringLiteral("pocao")), QStringLiteral("X1-002"));        // sem acento
+        QCOMPARE(only(QStringLiteral("potion")), QStringLiteral("X1-002"));       // inglês
+        proxy.setSearchText(QStringLiteral("dragão"));
+        QCOMPARE(proxy.rowCount(), 0);
+        proxy.setSearchText(QStringLiteral("  "));
+        QCOMPARE(proxy.rowCount(), 2); // vazio: sem busca
+    }
+
     void allSetsInSidebarOrder()
     {
         // Catálogo: X1 (2 cartas), depois X2; o menu lateral mostra X2 antes

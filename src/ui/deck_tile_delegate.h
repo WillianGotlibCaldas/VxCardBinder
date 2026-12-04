@@ -22,6 +22,8 @@ public:
         FavoriteRole,   // bool: estrela no canto superior esquerdo
         ColorsRole,     // QVariantList de domain::ElementType (int): cor da caixa;
                         // vazio = azul padrão, 1 = uma cor, 2 = dividida na diagonal
+        DeckSizeRole,   // int: tamanho do deck nas regras do jogo/formato (padrão 60)
+        ExactSizeRole,  // bool: exatamente DeckSizeRole (padrão) ou no mínimo
     };
 
     explicit DeckTileDelegate(ImageCache *images, QObject *parent = nullptr);

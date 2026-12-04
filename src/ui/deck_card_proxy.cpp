@@ -19,10 +19,27 @@ int kindRank(domain::DeckCardKind kind)
         return 1;
     case domain::DeckCardKind::Energy:
         return 2;
+    // Magic: criaturas e planeswalkers, mágicas, permanentes, terrenos
+    case domain::DeckCardKind::Creature:
+        return 10;
+    case domain::DeckCardKind::Planeswalker:
+        return 11;
+    case domain::DeckCardKind::Battle:
+        return 12;
+    case domain::DeckCardKind::Instant:
+        return 13;
+    case domain::DeckCardKind::Sorcery:
+        return 14;
+    case domain::DeckCardKind::Artifact:
+        return 15;
+    case domain::DeckCardKind::Enchantment:
+        return 16;
+    case domain::DeckCardKind::Land:
+        return 17;
     case domain::DeckCardKind::Unknown:
         break;
     }
-    return 3;
+    return 99;
 }
 
 QString cardIdOf(const QModelIndex &index)
@@ -86,6 +103,7 @@ void DeckCardProxy::setSearchText(const QString &text)
         return;
     beginFilterChange();
     m_search = trimmed;
+    m_searchKey = domain::searchKey(trimmed);
     endFilterChange(Direction::Rows);
 }
 
@@ -128,8 +146,32 @@ bool DeckCardProxy::matchesKind(const domain::DeckCardType &type, KindFilter kin
         return type.kind == domain::DeckCardKind::Energy;
     case KindFilter::AceSpec:
         return type.aceSpec;
+    case KindFilter::Creature:
+        return type.kind == domain::DeckCardKind::Creature;
+    case KindFilter::Planeswalker:
+        return type.kind == domain::DeckCardKind::Planeswalker || type.kind == domain::DeckCardKind::Battle;
+    case KindFilter::Instant:
+        return type.kind == domain::DeckCardKind::Instant;
+    case KindFilter::Sorcery:
+        return type.kind == domain::DeckCardKind::Sorcery;
+    case KindFilter::Artifact:
+        return type.kind == domain::DeckCardKind::Artifact;
+    case KindFilter::Enchantment:
+        return type.kind == domain::DeckCardKind::Enchantment;
+    case KindFilter::Land:
+        return type.kind == domain::DeckCardKind::Land;
     }
     return true;
+}
+
+QList<DeckCardProxy::KindFilter> DeckCardProxy::kindFilters(domain::Game game)
+{
+    if (game == domain::Game::Magic)
+        return {KindFilter::Creature, KindFilter::Planeswalker, KindFilter::Instant, KindFilter::Sorcery,
+                KindFilter::Artifact, KindFilter::Enchantment,  KindFilter::Land};
+    return {KindFilter::Pokemon, KindFilter::BasicPokemon, KindFilter::Trainer, KindFilter::Supporter,
+            KindFilter::Item,    KindFilter::Tool,         KindFilter::Stadium, KindFilter::AceSpec,
+            KindFilter::Energy};
 }
 
 void DeckCardProxy::setOnlyDeckFormat(bool only)
@@ -194,8 +236,9 @@ bool DeckCardProxy::filterAcceptsRow(int sourceRow, const QModelIndex &sourcePar
 
     if (!m_showAll && index.data(CardListModel::QuantityRole).toInt() <= 0)
         return false;
+    // Nome em qualquer idioma (português, inglês...), sem acentos
     if (!m_search.isEmpty()
-        && !index.data(Qt::DisplayRole).toString().contains(m_search, Qt::CaseInsensitive))
+        && !index.data(CardListModel::SearchKeyRole).toString().contains(m_searchKey))
         return false;
     const domain::DeckCardType type = m_contents->cardType(cardIdOf(index));
     if (m_onlyFormat && type.legality(m_contents->format()) == domain::Legality::NotLegal)

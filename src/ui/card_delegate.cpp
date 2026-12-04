@@ -3,6 +3,7 @@
 #include "ui/card_list_model.h"
 #include "ui/card_paint.h"
 #include "ui/image_cache.h"
+#include "ui/magic_rarity.h"
 #include "ui/rarity_symbol.h"
 
 #include <QMouseEvent>
@@ -172,7 +173,10 @@ void CardDelegate::paintCell(QPainter *painter, const QStyleOptionViewItem &opti
     const CounterRects counter = counterRects(option.rect);
     const QString rarityName = index.data(CardListModel::RarityRole).toString();
     const bool loaded = index.data(CardListModel::DetailsLoadedRole).toBool();
-    const RaritySymbol symbol = loaded ? raritySymbol(rarityName) : RaritySymbol{};
+    // Cada jogo com os seus ícones: Magic usa o símbolo da coleção na cor da raridade
+    const bool magic = index.data(CardListModel::GameRole).toInt() == int(domain::Game::Magic);
+    const MagicRarity magicKind = magic && loaded ? magicRarity(rarityName) : MagicRarity::None;
+    const RaritySymbol symbol = loaded && !magic ? raritySymbol(rarityName) : RaritySymbol{};
     const qreal symbolSize = 16.0;
 
     const QString tag = index.data(CardListModel::VariantTagRole).toString();
@@ -187,7 +191,12 @@ void CardDelegate::paintCell(QPainter *painter, const QStyleOptionViewItem &opti
     // raridade fica sem nada no lugar do ícone.
     const int rarityRoom = qMax(0, counter.minus.left() - 6 - x);
     const bool noRarity = loaded && (rarityName.isEmpty() || rarityName == u"None");
-    if (symbol.isValid()) {
+    if (magicKind != MagicRarity::None) {
+        const QString symbolUrl = index.data(CardListModel::SetSymbolRole).toString();
+        const QPixmap setSymbol = symbolUrl.isEmpty() ? QPixmap() : m_images->setSymbol(symbolUrl);
+        paintMagicRarity(painter, QPointF(x, footer.center().y() - symbolSize / 2.0 + 0.5), symbolSize, magicKind,
+                         setSymbol);
+    } else if (symbol.isValid()) {
         paintRaritySymbol(painter, QPointF(x, footer.center().y() - symbolSize / 2.0 + 0.5), symbolSize, symbol);
     } else if (!noRarity) {
         QString rarityText = loaded ? rarityName : tr("...");

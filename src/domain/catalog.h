@@ -6,6 +6,7 @@
 #include <QJsonObject>
 #include <QList>
 #include <QString>
+#include <QStringList>
 
 namespace vx::domain {
 
@@ -24,6 +25,7 @@ enum CardVariant : int {
     VariantNormal = 1,  // básica         -> TAG "B"
     VariantHolo = 2,    // foil (holo)    -> TAG "F"
     VariantReverse = 4, // reverse foil   -> TAG "RF"
+    VariantEtched = 8,  // foil gravado (Magic, "etched") -> TAG "E"
 };
 
 // Valor de Card::variants quando ainda não se sabe os acabamentos.
@@ -72,7 +74,23 @@ struct CatalogEntry
     Card card;
     QString setName;
     int setOfficialCount = 0;
+    // Nomes da carta nos outros idiomas (ex.: o inglês de uma carta exibida
+    // em português), para a busca por nome
+    QStringList otherNames;
 };
+
+// Texto para comparar na busca: minúsculas e sem acentos ("Poção" -> "pocao")
+inline QString searchKey(const QString &text)
+{
+    const QString decomposed = text.normalized(QString::NormalizationForm_D);
+    QString key;
+    key.reserve(decomposed.size());
+    for (const QChar c : decomposed) {
+        if (c.category() != QChar::Mark_NonSpacing)
+            key.append(c.toLower());
+    }
+    return key;
+}
 
 // Chave única de coleção ou carta entre idiomas: "pt/sv01", "pt/sv01-001"
 inline QString catalogKey(const QString &language, const QString &id)
@@ -127,6 +145,20 @@ inline int variantsFromTcgplayerPricing(const QJsonObject &card)
 inline int variantsFromJson(const QByteArray &json)
 {
     const QJsonObject root = QJsonDocument::fromJson(json).object();
+    // Scryfall (Magic): "finishes": ["nonfoil", "foil", "etched"]
+    if (root.value(QLatin1String("finishes")).isArray()) {
+        int bits = 0;
+        for (const QJsonValue &finish : root.value(QLatin1String("finishes")).toArray()) {
+            const QString name = finish.toString();
+            if (name == QLatin1String("nonfoil"))
+                bits |= VariantNormal;
+            else if (name == QLatin1String("foil"))
+                bits |= VariantHolo;
+            else if (name == QLatin1String("etched"))
+                bits |= VariantEtched;
+        }
+        return bits == 0 ? kVariantsUnknown : bits;
+    }
     if (variantsAreGenerated(root)) {
         const int fromPricing = variantsFromTcgplayerPricing(root);
         if (fromPricing != kVariantsUnknown)
@@ -149,13 +181,13 @@ inline int variantsFromJson(const QByteArray &json)
     return bits;
 }
 
-// Acabamentos a exibir, na ordem B, F, RF. Sem informação (ou nenhum dos três
+// Acabamentos a exibir, na ordem B, F, RF, E. Sem informação (ou nenhum
 // marcado), uma única entrada VariantUnknown: a carta aparece uma vez, sem TAG.
 inline QList<CardVariant> variantList(int bits)
 {
     QList<CardVariant> list;
     if (bits > 0) {
-        for (CardVariant variant : {VariantNormal, VariantHolo, VariantReverse}) {
+        for (CardVariant variant : {VariantNormal, VariantHolo, VariantReverse, VariantEtched}) {
             if (bits & variant)
                 list << variant;
         }
@@ -175,6 +207,8 @@ inline QString variantTag(CardVariant variant)
         return QStringLiteral("F");
     case VariantReverse:
         return QStringLiteral("RF");
+    case VariantEtched:
+        return QStringLiteral("E");
     case VariantUnknown:
         break;
     }

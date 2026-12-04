@@ -1,5 +1,7 @@
 #include "ui/type_icon.h"
 
+#include "ui/image_cache.h"
+
 #include <QCoreApplication>
 #include <QFont>
 #include <QPainter>
@@ -279,6 +281,13 @@ QIcon makeIcon(bool round, const QColor &background, const QColor &glyph, const 
     return icon;
 }
 
+// Glifo de uma letra (cores e grupos de Magic)
+Glyph letter(const char *glyph, qreal size = 0.6)
+{
+    const QString label = QString::fromLatin1(glyph);
+    return [label, size](QPainter &p, const QColor &g, const QColor &) { text(p, label, g, size); };
+}
+
 struct ElementInfo
 {
     const char *name;
@@ -301,6 +310,12 @@ const ElementInfo &elementInfo(ElementType element)
         {QT_TRANSLATE_NOOP("TypeIcon", "Fada"), QColor(0xE4, 0x6F, 0xA8), false, sparkle},
         {QT_TRANSLATE_NOOP("TypeIcon", "Dragão"), QColor(0xA8, 0x8A, 0x2C), false, claws},
         {QT_TRANSLATE_NOOP("TypeIcon", "Incolor"), QColor(0xDA, 0xDA, 0xDA), true, star},
+        // Magic: círculo na cor com a letra (desenho próprio, não o símbolo oficial)
+        {QT_TRANSLATE_NOOP("TypeIcon", "Branco"), QColor(0xF3, 0xEC, 0xCF), true, letter("W")},
+        {QT_TRANSLATE_NOOP("TypeIcon", "Azul"), QColor(0x2F, 0x7F, 0xC8), false, letter("U")},
+        {QT_TRANSLATE_NOOP("TypeIcon", "Preto"), QColor(0x3A, 0x34, 0x38), false, letter("B")},
+        {QT_TRANSLATE_NOOP("TypeIcon", "Vermelho"), QColor(0xD3, 0x45, 0x2F), false, letter("R")},
+        {QT_TRANSLATE_NOOP("TypeIcon", "Verde"), QColor(0x2E, 0x8B, 0x4E), false, letter("G")},
     };
     return table[int(element)];
 }
@@ -336,6 +351,20 @@ KindInfo kindInfo(Kind kind)
     case Kind::AceSpec:
         return {QT_TRANSLATE_NOOP("TypeIcon", "ACE SPEC"), QColor(0x8E, 0x44, 0xAD),
                 [](QPainter &p, const QColor &g, const QColor &) { text(p, QStringLiteral("ACE"), g, 0.34); }};
+    case Kind::Creature:
+        return {QT_TRANSLATE_NOOP("TypeIcon", "Criaturas"), QColor(0xB0, 0x5A, 0x2C), letter("C")};
+    case Kind::Planeswalker:
+        return {QT_TRANSLATE_NOOP("TypeIcon", "Planeswalkers e Batalhas"), QColor(0x7A, 0x4E, 0xA8), letter("PW", 0.42)};
+    case Kind::Instant:
+        return {QT_TRANSLATE_NOOP("TypeIcon", "Mágicas Instantâneas"), QColor(0x2F, 0x7F, 0xC8), letter("I")};
+    case Kind::Sorcery:
+        return {QT_TRANSLATE_NOOP("TypeIcon", "Feitiços"), QColor(0xC0, 0x39, 0x2B), letter("F")};
+    case Kind::Artifact:
+        return {QT_TRANSLATE_NOOP("TypeIcon", "Artefatos"), QColor(0x7F, 0x8C, 0x8D), letter("A")};
+    case Kind::Enchantment:
+        return {QT_TRANSLATE_NOOP("TypeIcon", "Encantamentos"), QColor(0x16, 0xA0, 0x85), letter("E")};
+    case Kind::Land:
+        return {QT_TRANSLATE_NOOP("TypeIcon", "Terrenos"), QColor(0x8B, 0x6B, 0x3D), letter("T")};
     case Kind::Energy:
         break;
     }
@@ -369,6 +398,117 @@ QIcon kindFilterIcon(Kind kind)
 {
     const KindInfo info = kindInfo(kind);
     return makeIcon(false, info.color, Qt::white, info.glyph);
+}
+
+QString magicSymbolUrl(ElementType element)
+{
+    const char *code = nullptr;
+    switch (element) {
+    case ElementType::White:
+        code = "W";
+        break;
+    case ElementType::Blue:
+        code = "U";
+        break;
+    case ElementType::Black:
+        code = "B";
+        break;
+    case ElementType::Red:
+        code = "R";
+        break;
+    case ElementType::Green:
+        code = "G";
+        break;
+    case ElementType::Colorless:
+        code = "C";
+        break;
+    default:
+        return {};
+    }
+    return QStringLiteral("https://svgs.scryfall.io/card-symbols/%1.svg").arg(QLatin1String(code));
+}
+
+QString magicSymbolUrl(Kind kind)
+{
+    const char *name = nullptr;
+    switch (kind) {
+    case Kind::Creature:
+        name = "creature";
+        break;
+    case Kind::Planeswalker:
+        name = "planeswalker";
+        break;
+    case Kind::Instant:
+        name = "instant";
+        break;
+    case Kind::Sorcery:
+        name = "sorcery";
+        break;
+    case Kind::Artifact:
+        name = "artifact";
+        break;
+    case Kind::Enchantment:
+        name = "enchantment";
+        break;
+    case Kind::Land:
+        name = "land";
+        break;
+    default:
+        return {};
+    }
+    return QStringLiteral("https://raw.githubusercontent.com/andrewgioia/mana/master/svg/%1.svg")
+        .arg(QLatin1String(name));
+}
+
+QIcon elementIcon(ElementType element, ImageCache *images)
+{
+    const QString url = magicSymbolUrl(element);
+    if (!images || url.isEmpty())
+        return elementIcon(element);
+    const QPixmap symbol = images->setSymbol(url);
+    if (symbol.isNull())
+        return elementIcon(element);
+    // Símbolo de mana já é o círculo colorido
+    QIcon icon;
+    for (int size : {16, 22, 32, 48})
+        icon.addPixmap(symbol.scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    return icon;
+}
+
+QIcon kindFilterIcon(Kind kind, ImageCache *images)
+{
+    const QString url = magicSymbolUrl(kind);
+    if (!images || url.isEmpty())
+        return kindFilterIcon(kind);
+    const QPixmap symbol = images->setSymbol(url);
+    if (symbol.isNull())
+        return kindFilterIcon(kind);
+    // Glifo do tipo em branco sobre o quadrado na cor do grupo
+    QPixmap white(symbol.size());
+    white.fill(Qt::transparent);
+    {
+        QPainter p(&white);
+        p.drawPixmap(0, 0, symbol);
+        p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        p.fillRect(white.rect(), Qt::white);
+    }
+    const QColor background = kindInfo(kind).color;
+    QIcon icon;
+    for (int size : {16, 22, 32, 48}) {
+        QPixmap pixmap(size, size);
+        pixmap.fill(Qt::transparent);
+        QPainter p(&pixmap);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        p.setBrush(background);
+        p.drawRoundedRect(QRectF(0, 0, size, size), size * 0.22, size * 0.22);
+        const int inner = qRound(size * 0.72);
+        const QPixmap glyph = white.scaled(inner, inner, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        p.drawPixmap((size - glyph.width()) / 2, (size - glyph.height()) / 2, glyph);
+        p.end();
+        icon.addPixmap(pixmap);
+    }
+    return icon;
 }
 
 } // namespace vx::ui

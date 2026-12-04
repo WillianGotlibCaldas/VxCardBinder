@@ -101,6 +101,28 @@ private slots:
         QCOMPARE(repo.countCardsMissingRarity(QStringLiteral("pt")), 2);
     }
 
+    void otherLanguageNamesForSearch()
+    {
+        storage::CatalogRepository repo(m_db.connection());
+        repo.setLanguagePriority({QStringLiteral("pt"), QStringLiteral("en")});
+        const domain::CardSet pt = makeSet(QStringLiteral("pt"), QStringLiteral("X1"), 2);
+        const domain::CardSet en = makeSet(QStringLiteral("en"), QStringLiteral("X1"), 2);
+        QVERIFY(repo.upsertSets({pt, en}));
+        QList<domain::Card> ptCards = makeCards(pt, 2);
+        ptCards[0].name = QStringLiteral("Elfos de Llanowar");
+        QList<domain::Card> enCards = makeCards(en, 2);
+        enCards[0].name = QStringLiteral("Llanowar Elves");
+        QVERIFY(repo.saveSetCards(pt, ptCards));
+        QVERIFY(repo.saveSetCards(en, enCards));
+
+        // Exibe o português; o nome em inglês vem junto para a busca
+        const QList<domain::CatalogEntry> entries = repo.loadCatalog();
+        QCOMPARE(entries.size(), 2);
+        QCOMPARE(entries.at(0).card.name, QStringLiteral("Elfos de Llanowar"));
+        QCOMPARE(entries.at(0).otherNames, QStringList{QStringLiteral("Llanowar Elves")});
+        QVERIFY(entries.at(1).otherNames.isEmpty()); // mesmo nome nos dois idiomas
+    }
+
     void fallbackFillsMissingCardsAndImages()
     {
         storage::CatalogRepository repo(m_db.connection());
@@ -186,6 +208,69 @@ private slots:
         // Sem a regra do Pocket, X1-003 fica sem variantes conhecidas
         repo.setNormalOnlyLanguages({});
         QCOMPARE(repo.loadCatalog().at(2).card.variants, domain::kVariantsUnknown);
+    }
+
+    void cachedVariantsMatchJsonAndResetOnNewJson()
+    {
+        // Acabamentos calculados (coluna variants) dão o mesmo resultado que
+        // ler o JSON; JSON novo volta a ser lido até o próximo cálculo
+        storage::CatalogRepository repo(m_db.connection());
+        repo.setLanguagePriority({QStringLiteral("pt"), QStringLiteral("pocket"), QStringLiteral("en")});
+        repo.setNormalOnlyLanguages({QStringLiteral("pocket")});
+
+        const domain::CardSet pt = makeSet(QStringLiteral("pt"), QStringLiteral("X1"), 3);
+        const domain::CardSet en = makeSet(QStringLiteral("en"), QStringLiteral("X1"), 3);
+        const domain::CardSet pocket = makeSet(QStringLiteral("pocket"), QStringLiteral("X1"), 3);
+        QVERIFY(repo.upsertSets({pt, en, pocket}));
+        QList<domain::Card> ptCards = makeCards(pt, 3);
+        ptCards[1].sourceJson = QStringLiteral(R"({"variants":{"normal":false,"holo":true,"reverse":false}})");
+        ptCards[1].detailLevel = domain::DetailFull;
+        QList<domain::Card> enCards = makeCards(en, 2);
+        for (domain::Card &card : enCards) {
+            card.sourceJson = QStringLiteral(R"({"variants":{"normal":true,"holo":false,"reverse":true}})");
+            card.detailLevel = domain::DetailFull;
+        }
+        QList<domain::Card> pocketCards = makeCards(pocket, 3);
+        pocketCards[0].sourceJson = QStringLiteral(R"({"sem":"variantes"})");
+        QVERIFY2(repo.saveSetCards(pt, ptCards), qPrintable(repo.lastError()));
+        QVERIFY2(repo.saveSetCards(en, enCards), qPrintable(repo.lastError()));
+        QVERIFY2(repo.saveSetCards(pocket, pocketCards), qPrintable(repo.lastError()));
+
+        auto variants = [&repo] {
+            QList<int> values;
+            for (const domain::CatalogEntry &entry : repo.loadCatalog())
+                values << entry.card.variants;
+            return values;
+        };
+        const QList<int> fromJson = variants();
+        QCOMPARE(repo.fillMissingVariants(), 8);
+        QCOMPARE(repo.fillMissingVariants(), 0);
+        QCOMPARE(variants(), fromJson);
+
+        // JSON novo (B + F): lido do JSON até o cálculo, depois da coluna
+        ptCards[1].sourceJson = QStringLiteral(R"({"variants":{"normal":true,"holo":true,"reverse":false}})");
+        QVERIFY2(repo.saveSetCards(pt, ptCards), qPrintable(repo.lastError()));
+        const int expected = domain::VariantNormal | domain::VariantHolo;
+        QCOMPARE(variants().at(1), expected);
+        QVERIFY(repo.fillMissingVariants() > 0);
+        QCOMPARE(variants().at(1), expected);
+    }
+
+    void cachedMagicFinishes()
+    {
+        // Scryfall (Magic): acabamentos em "finishes", também pela coluna
+        storage::CatalogRepository repo(m_db.connection());
+        repo.setLanguagePriority({QStringLiteral("en")});
+        const domain::CardSet en = makeSet(QStringLiteral("en"), QStringLiteral("M1"), 1);
+        QVERIFY(repo.upsertSets({en}));
+        QList<domain::Card> cards = makeCards(en, 1);
+        cards[0].sourceJson = QStringLiteral(R"({"finishes":["nonfoil","etched"]})");
+        cards[0].detailLevel = domain::DetailFull;
+        QVERIFY2(repo.saveSetCards(en, cards), qPrintable(repo.lastError()));
+        const int expected = domain::VariantNormal | domain::VariantEtched;
+        QCOMPARE(repo.loadCatalog().at(0).card.variants, expected);
+        QCOMPARE(repo.fillMissingVariants(), 1);
+        QCOMPARE(repo.loadCatalog().at(0).card.variants, expected);
     }
 
     void generatedVariantsUsePricing()

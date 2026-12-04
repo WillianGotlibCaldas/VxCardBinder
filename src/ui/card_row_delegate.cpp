@@ -3,6 +3,7 @@
 #include "ui/card_list_model.h"
 #include "ui/card_paint.h"
 #include "ui/image_cache.h"
+#include "ui/magic_rarity.h"
 #include "ui/rarity_symbol.h"
 
 #include <QAbstractItemView>
@@ -241,8 +242,17 @@ void CardRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
     const bool noRarity = loaded && (rarityName.isEmpty() || rarityName == u"None");
     if (!noRarity) {
         QRect text = c.rarity;
-        const RaritySymbol symbol = loaded ? raritySymbol(rarityName) : RaritySymbol{};
-        if (symbol.isValid()) {
+        // Cada jogo com os seus ícones: Magic usa o símbolo da coleção na cor da raridade
+        const bool magic = index.data(CardListModel::GameRole).toInt() == int(domain::Game::Magic);
+        const MagicRarity magicKind = magic && loaded ? magicRarity(rarityName) : MagicRarity::None;
+        const RaritySymbol symbol = loaded && !magic ? raritySymbol(rarityName) : RaritySymbol{};
+        if (magicKind != MagicRarity::None) {
+            const QString symbolUrl = index.data(CardListModel::SetSymbolRole).toString();
+            const QPixmap setSymbol = symbolUrl.isEmpty() ? QPixmap() : m_images->setSymbol(symbolUrl);
+            paintMagicRarity(painter, QPointF(text.left(), text.center().y() - kSymbolSize / 2.0 + 0.5),
+                             kSymbolSize, magicKind, setSymbol);
+            text.setLeft(text.left() + qCeil(kSymbolSize) + 6);
+        } else if (symbol.isValid()) {
             paintRaritySymbol(painter, QPointF(text.left(), text.center().y() - kSymbolSize / 2.0 + 0.5),
                               kSymbolSize, symbol);
             text.setLeft(text.left() + qCeil(raritySymbolWidth(symbol, kSymbolSize)) + 6);

@@ -434,6 +434,8 @@ CMakeLists.txt.user*
 .qtcreator/
 *.qm
 
-# --- Instalador (ci/win/create_installer.cmd) ---
-ci/win/installer_contents/
+# --- Instalador (gerados por create_installer.cmd) ---
 ci/win/Output/
+ci/win/installer_contents/app/
+ci/win/installer_contents/vc_redist.x64.exe
+ci/win/installer_contents/LICENSE.txt

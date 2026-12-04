@@ -1,13 +1,27 @@
 #pragma once
 
 #include "domain/catalog.h"
+#include "domain/deck.h"
 
 #include <QAbstractListModel>
 #include <QHash>
 #include <QMultiHash>
+#include <QSet>
 #include <QStringList>
 
 namespace vx::ui {
+
+// Índices do catálogo por chave idioma/id, por id e por URL de imagem.
+// Montados pela thread de leitura (CardListModel::buildIndex).
+struct CatalogIndex
+{
+    QHash<QString, int> byKey; // idioma/id
+    QHash<QString, int> byId;  // id (uma carta por id no catálogo)
+    QMultiHash<QString, int> byImage;
+    // Texto de busca de cada carta (domain::searchKey do nome e dos nomes nos
+    // outros idiomas, separados por quebra de linha), na ordem das cartas
+    QStringList searchKeys;
+};
 
 // Lista plana de cartas do catálogo para a grade da janela principal.
 // Cada acabamento da carta (básica, foil, reverse foil) é uma linha; carta
@@ -29,6 +43,9 @@ public:
         VariantRole,    // domain::CardVariant da linha
         VariantTagRole, // "B", "F", "RF" ou vazio
         QuantityRole,   // quantas cópias o usuário tem deste acabamento (editável)
+        GameRole,       // int(domain::Game) da biblioteca: decide o desenho da raridade
+        SetSymbolRole,  // URL do símbolo da coleção da carta (raridade de Magic)
+        SearchKeyRole,  // nome em todos os idiomas, sem acentos e em minúsculas (busca)
     };
 
     static constexpr int kMaxQuantity = 999;
@@ -41,6 +58,15 @@ public:
     bool setData(const QModelIndex &index, const QVariant &value, int role) override;
 
     void setEntries(QList<domain::CatalogEntry> entries);
+    // Mesmo, com os índices já montados em outra thread (buildIndex): a
+    // janela não para para montá-los (centenas de milhares de chaves)
+    void setEntries(QList<domain::CatalogEntry> entries, CatalogIndex index);
+    static CatalogIndex buildIndex(const QList<domain::CatalogEntry> &entries);
+    // Jogo da biblioteca (Pokémon por padrão) e símbolo de cada coleção
+    // (id -> URL), usados no desenho da raridade
+    void setGame(domain::Game game) { m_game = game; }
+    domain::Game game() const { return m_game; }
+    void setSetSymbols(QHash<QString, QString> symbols) { m_setSymbols = std::move(symbols); }
     // Coleção do usuário, carregada do banco. Só emite quantityChanged ao
     // mover a quantidade de uma carta cujas variantes passaram a ser conhecidas.
     void setQuantities(domain::OwnedQuantities quantities);
@@ -53,6 +79,10 @@ public:
 
     // Número de cartas (sem contar acabamentos).
     int cardCount() const { return static_cast<int>(m_entries.size()); }
+
+    // Coleções (SetKeyRole) com ao menos uma linha de quantidade > 0. Percorre
+    // a coleção do usuário, não o catálogo inteiro.
+    QSet<QString> ownedSetIds() const;
 
     // Linha da carta com esse acabamento; se ele não existir na carta, a
     // primeira linha dela. Inválido se a carta não estiver no catálogo.
@@ -73,7 +103,6 @@ private:
     };
 
     void rebuildRows();
-    void rebuildIndex();
     void rebuildFirstRows();
     // Linhas da carta mudam quando as variantes mudam
     void replaceVariants(int entry, int newVariants);
@@ -82,15 +111,22 @@ private:
     // primeiro acabamento da carta.
     void adoptUnknownQuantity(int entry);
     int quantity(const Row &row) const;
+    void adoptUnknownQuantities();
+    void rebuildOwnedIds();
 
     domain::OwnedQuantities m_quantities;
+    // Ids de carta com alguma chave em m_quantities (pode sobrar id com 0)
+    QSet<QString> m_ownedIds;
 
     QList<domain::CatalogEntry> m_entries;
+    domain::Game m_game = domain::Game::Pokemon;
+    QHash<QString, QString> m_setSymbols; // id da coleção -> URL do símbolo
     QList<Row> m_rows;
     QList<int> m_firstRow; // primeira linha de cada carta
     QHash<QString, int> m_entryByKey; // idioma/id
     QHash<QString, int> m_entryById;  // id (uma carta por id no catálogo)
     QMultiHash<QString, int> m_entriesByImage;
+    QStringList m_searchKeys; // por carta (CatalogIndex::searchKeys)
 };
 
 } // namespace vx::ui

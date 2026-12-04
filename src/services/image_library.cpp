@@ -36,6 +36,10 @@ bool isPokemonTcgImage(const QUrl &url)
 {
     return url.host() == kPokemonTcgHost || url.host() == kScrydexHost;
 }
+
+// Scryfall (Magic): JPG; base https://cards.scryfall.io/front/8/4/<uuid>,
+// pequena em /normal/front/...jpg e grande em /large/front/...jpg
+const QString kScryfallHost = QStringLiteral("cards.scryfall.io");
 const QString kStatusOk = QStringLiteral("ok");
 const QString kStatusUnavailable = QStringLiteral("unavailable");
 
@@ -53,7 +57,20 @@ bool looksLikeImage(const QByteArray &bytes)
         return true;
     if (bytes.startsWith("\x89PNG"))
         return true;
-    return bytes.startsWith("\xFF\xD8");
+    if (bytes.startsWith("\xFF\xD8"))
+        return true;
+    // SVG (símbolos de Magic): começa com <svg, ou com cabeçalho XML/comentário
+    // seguido de <svg (uma página HTML de erro não passa)
+    const QByteArray head = bytes.left(1024).trimmed();
+    return head.startsWith("<svg")
+           || ((head.startsWith("<?xml") || head.startsWith("<!--")) && head.contains("<svg"));
+}
+
+// Arquivo já em SVG (símbolos de coleção, mana e tipos de carta de Magic):
+// baixado como está, sem qualidade nem extensão a acrescentar
+bool isSvgUrl(const QString &baseUrl)
+{
+    return QUrl(baseUrl).path().endsWith(QLatin1String(".svg"), Qt::CaseInsensitive);
 }
 
 // Imagem de pacote instalado na biblioteca (ex.: pacote do TCG Pocket):
@@ -110,6 +127,14 @@ QString ImageLibrary::relativePathFor(const QString &baseUrl, const QString &qua
         // scrydex/pokemon/coleção-número/qualidade.png
         return QStringLiteral("scrydex/") + path + u'/' + quality + QStringLiteral(".png");
     }
+    if (url.host() == kScryfallHost) {
+        // scryfall/front/8/4/<uuid>/qualidade.jpg (o uuid já é da impressão no idioma)
+        return QStringLiteral("scryfall/") + path + u'/' + quality + QStringLiteral(".jpg");
+    }
+    if (isSvgUrl(baseUrl)) {
+        // symbols/servidor/caminho.svg (ex.: symbols/svgs.scryfall.io/sets/dmu.svg)
+        return QStringLiteral("symbols/") + url.host() + u'/' + path;
+    }
     const QString source = url.host() == kTcgdexHost ? QStringLiteral("tcgdex") : url.host();
     // Cartas: fonte/idioma/série/coleção/número/qualidade.webp
     // Coleções: sets/fonte/idioma/série/coleção/logo.webp
@@ -125,6 +150,14 @@ QString ImageLibrary::downloadUrlFor(const QString &baseUrl, const QString &qual
         return baseUrl + (quality == u"high" ? QStringLiteral("_hires.png") : QStringLiteral(".png"));
     if (host == kScrydexHost)
         return baseUrl + (quality == u"high" ? QStringLiteral("/large") : QStringLiteral("/small"));
+    if (isSvgUrl(baseUrl))
+        return baseUrl;
+    if (host == kScryfallHost) {
+        QUrl url(baseUrl);
+        url.setPath((quality == u"high" ? QStringLiteral("/large") : QStringLiteral("/normal")) + url.path()
+                    + QStringLiteral(".jpg"));
+        return url.toString();
+    }
     if (isCardQuality(quality))
         return baseUrl + u'/' + quality + u'.' + extension;
     return baseUrl + u'.' + extension;
@@ -171,6 +204,20 @@ storage::ImageRecord ImageLibrary::makeRecord(const QString &baseUrl, const QStr
             record.ownerId = segments.last();
         else if (segments.size() >= 2)
             record.ownerId = segments.at(segments.size() - 2) + u'-' + segments.last();
+        return record;
+    }
+    if (isSvgUrl(baseUrl)) {
+        // Símbolo: de coleção (quality "symbol") ou de mana/tipo de carta
+        record.ownerType = isCardQuality(quality) ? QStringLiteral("card") : QStringLiteral("set");
+        if (!segments.isEmpty())
+            record.ownerId = segments.last().section(u'.', 0, 0);
+        return record;
+    }
+    if (QUrl(baseUrl).host() == kScryfallHost) {
+        // Dono: a impressão da Scryfall (uuid); o idioma fica no catálogo
+        record.ownerType = QStringLiteral("card");
+        if (!segments.isEmpty())
+            record.ownerId = segments.last();
         return record;
     }
     if (!segments.isEmpty())
@@ -330,7 +377,7 @@ void ImageLibrary::start(const Request &request, bool background)
 
         const QByteArray bytes = reply->error() == QNetworkReply::NoError ? reply->readAll() : QByteArray();
         const bool ok = looksLikeImage(bytes);
-        if (!ok && !isCardQuality(request.quality) && !request.usePng) {
+        if (!ok && !isCardQuality(request.quality) && !request.usePng && !isSvgUrl(request.baseUrl)) {
             // Alguns logos e símbolos de coleção só existem em PNG
             Request retry = request;
             retry.usePng = true;

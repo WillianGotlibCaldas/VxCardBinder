@@ -1,5 +1,6 @@
 #pragma once
 
+#include "analysis/deck_recommender.h"
 #include "domain/deck.h"
 
 #include <QHash>
@@ -26,6 +27,7 @@ class DeckRepository;
 namespace vx::ui {
 class CardDelegate;
 class CardListModel;
+class DeckAnalysisView;
 class DeckCardProxy;
 class DeckContents;
 class ImageCache;
@@ -33,10 +35,10 @@ class ImageCache;
 
 // Montagem de um deck:
 //   topo                : voltar, nome do deck, tamanho das cartas e "Salvar"
-//   em cima, à esquerda : cartas no deck (contador [-] [+] em cada uma)
-//   em cima, à direita  : estatísticas (total, Pokémon, Treinadores,
-//                         Ginásios/Estádios, ACE SPEC, Energias)
-//   embaixo             : cartas da coleção; clique coloca uma cópia no deck
+//   esquerda, em cima   : cartas no deck (contador [-] [+] em cada uma)
+//   esquerda, embaixo   : cartas da coleção; clique coloca uma cópia no deck
+//   direita (abas)      : Resumo (estatísticas e regras do formato),
+//                         Avaliação, Simulação e Sugestões (DeckAnalysisView)
 // Nada é salvo sozinho: "Salvar" (Ctrl+S) grava nome e cartas. Ao sair com
 // alterações pendentes, pergunta se quer salvar.
 class DeckEditorPage : public QWidget
@@ -52,6 +54,12 @@ public:
 
     // `created`: deck novo; o nome fica selecionado para digitar
     void openDeck(qint64 deckId, bool created);
+
+    // Tipos das cartas (categoria, estágio, legalidade...), lidos do JSON de
+    // todas as cartas pela thread de leitura (CatalogLoader). Depois da
+    // primeira chamada, abrir um deck não lê mais a base na thread da janela
+    // (segundos em Magic). Sem chamada (testes), openDeck lê na hora.
+    void setCardTypes(const vx::domain::DeckCardTypes &types);
 
     bool hasUnsavedChanges() const { return m_dirty; }
     // Grava nome e cartas; false se der erro (as alterações continuam pendentes)
@@ -84,11 +92,19 @@ private:
     QWidget *createCollectionBar();
     QWidget *createIconFilterBar(QWidget *parent);
     void updateIconFilters(); // botões marcados -> filtros da coleção
+    // Símbolos de Magic baixados: troca o desenho próprio pelo símbolo
+    void refreshIconFilters();
+    // Magic: ícone do tipo de carta nas linhas das estatísticas
+    void refreshStatIcons();
     void setCollectionNewestFirst(bool newest); // ordem da coleção + texto do botão
     void addFromCollection(const QModelIndex &index);
     void step(const QModelIndex &index, int delta);
     void addCard(const QModelIndex &catalogIndex);
     void updateStats();
+    // Cartas do deck para a análise (cópias dos acabamentos somadas)
+    QList<vx::analysis::DeckEntry> deckEntries() const;
+    // Cartas do catálogo que podem ser sugeridas (montada sob demanda)
+    const QList<vx::analysis::Candidate> &suggestionCandidates();
     void setDirty(bool dirty);
     void showNotice(const QString &text);
     LeaveChoice askToSave();
@@ -100,6 +116,9 @@ private:
     vx::ui::DeckCardProxy *m_collectionProxy;
     qint64 m_deckId = 0;
     bool m_dirty = false; // nome ou cartas mudaram e ainda não foram salvos
+    // Tipos vindos da thread de leitura (setCardTypes)
+    vx::domain::DeckCardTypes m_cardTypes;
+    bool m_cardTypesFromLoader = false;
     QString m_savedName;
     std::function<LeaveChoice()> m_leavePrompt;
 
@@ -127,9 +146,16 @@ private:
     // Filtros por ícone da coleção: tipos elementais e grupos (marcáveis)
     QList<QToolButton *> m_elementButtons;
     QList<QToolButton *> m_kindButtons;
+    vx::ui::ImageCache *m_images = nullptr;
     QToolButton *m_clearFilters = nullptr;
     QToolButton *m_orderButton = nullptr; // mais antigas / mais novas primeiro
     QCheckBox *m_showAll = nullptr;
     QCheckBox *m_onlyFormat = nullptr;
     QTimer *m_noticeTimer = nullptr;
+
+    // Painel de análise (Resumo, Avaliação, Simulação, Sugestões)
+    vx::ui::DeckAnalysisView *m_analysisView = nullptr;
+    QList<vx::analysis::Candidate> m_candidates;
+    QHash<QString, QString> m_candidateNames; // id -> nome (coocorrência)
+    bool m_candidatesValid = false;
 };
