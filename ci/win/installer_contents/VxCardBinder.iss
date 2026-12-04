@@ -36,6 +36,11 @@ MinVersion=10.0
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+; Arte da marca VxCardBinder: lateral nas páginas de boas-vindas e conclusão
+; (164:314) e ícone no canto de cima; o Setup escolhe o tamanho pela escala
+; da tela (100%, 150% e 250%)
+WizardImageFile=images\WizardImage-202x386.png,images\WizardImage-336x643.png,images\WizardImage-534x1022.png
+WizardSmallImageFile=images\WizardSmallImage-58.png,images\WizardSmallImage-116.png,images\WizardSmallImage-159.png
 CloseApplications=yes
 RestartApplications=no
 
