@@ -31,6 +31,11 @@ public:
     void setOwnership(Ownership ownership);
     Ownership ownership() const { return m_ownership; }
 
+    // Busca por nome em qualquer idioma do catálogo (português ou inglês),
+    // sem diferenciar maiúsculas nem acentos. Vazio: sem busca.
+    void setSearchText(const QString &text);
+    QString searchText() const { return m_search; }
+
     void setSourceModel(QAbstractItemModel *model) override;
 
 protected:
@@ -49,6 +54,8 @@ private:
     mutable QList<int> m_rowRank;
     QList<QMetaObject::Connection> m_rankConnections;
     Ownership m_ownership = Ownership::All;
+    QString m_search;    // texto digitado (aparado)
+    QString m_searchKey; // domain::searchKey(m_search)
 };
 
 } // namespace vx::ui

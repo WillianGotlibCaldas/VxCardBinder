@@ -813,6 +813,9 @@ QList<domain::CatalogEntry> CatalogRepository::loadCatalog() const
         "        EXISTS (SELECT 1 FROM cards x WHERE x.id = ch.id AND x.language IN (") + normalOnly + QStringLiteral(")),"
         "        (SELECT x.variants FROM cards x JOIN prio p ON p.language = x.language"
         "          WHERE x.id = ch.id AND x.variants > 0 ORDER BY p.rank LIMIT 1)"
+        // Nomes nos outros idiomas (busca em português e inglês), um por linha
+        "        ,(SELECT group_concat(n.name, char(10)) FROM"
+        "           (SELECT DISTINCT x.name FROM cards x WHERE x.id = ch.id AND x.name <> ch.name) n)"
         " FROM chosen ch JOIN ordered_set ds ON ds.id = ch.set_id"
         " WHERE ch.rn = 1"
         " ORDER BY ") + kSetOrder + QStringLiteral(", ch.order_position, ch.id"));
@@ -845,6 +848,8 @@ QList<domain::CatalogEntry> CatalogRepository::loadCatalog() const
             entry.card.variants = query.value(15).toInt();
         if (entry.card.variants == domain::kVariantsUnknown && query.value(14).toBool())
             entry.card.variants = domain::VariantNormal;
+        if (!query.value(16).isNull())
+            entry.otherNames = query.value(16).toString().split(u'\n', Qt::SkipEmptyParts);
         entries << entry;
     }
     return entries;

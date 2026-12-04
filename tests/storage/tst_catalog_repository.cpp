@@ -101,6 +101,28 @@ private slots:
         QCOMPARE(repo.countCardsMissingRarity(QStringLiteral("pt")), 2);
     }
 
+    void otherLanguageNamesForSearch()
+    {
+        storage::CatalogRepository repo(m_db.connection());
+        repo.setLanguagePriority({QStringLiteral("pt"), QStringLiteral("en")});
+        const domain::CardSet pt = makeSet(QStringLiteral("pt"), QStringLiteral("X1"), 2);
+        const domain::CardSet en = makeSet(QStringLiteral("en"), QStringLiteral("X1"), 2);
+        QVERIFY(repo.upsertSets({pt, en}));
+        QList<domain::Card> ptCards = makeCards(pt, 2);
+        ptCards[0].name = QStringLiteral("Elfos de Llanowar");
+        QList<domain::Card> enCards = makeCards(en, 2);
+        enCards[0].name = QStringLiteral("Llanowar Elves");
+        QVERIFY(repo.saveSetCards(pt, ptCards));
+        QVERIFY(repo.saveSetCards(en, enCards));
+
+        // Exibe o português; o nome em inglês vem junto para a busca
+        const QList<domain::CatalogEntry> entries = repo.loadCatalog();
+        QCOMPARE(entries.size(), 2);
+        QCOMPARE(entries.at(0).card.name, QStringLiteral("Elfos de Llanowar"));
+        QCOMPARE(entries.at(0).otherNames, QStringList{QStringLiteral("Llanowar Elves")});
+        QVERIFY(entries.at(1).otherNames.isEmpty()); // mesmo nome nos dois idiomas
+    }
+
     void fallbackFillsMissingCardsAndImages()
     {
         storage::CatalogRepository repo(m_db.connection());

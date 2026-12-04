@@ -88,12 +88,26 @@ void CardFilterProxy::setOwnership(Ownership ownership)
     endFilterChange(Direction::Rows);
 }
 
+void CardFilterProxy::setSearchText(const QString &text)
+{
+    const QString trimmed = text.trimmed();
+    if (trimmed == m_search)
+        return;
+    beginFilterChange();
+    m_search = trimmed;
+    m_searchKey = domain::searchKey(trimmed);
+    endFilterChange(Direction::Rows);
+}
+
 bool CardFilterProxy::filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const
 {
     if (m_setId.isEmpty())
         return false;
     const QModelIndex index = sourceModel()->index(sourceRow, 0, sourceParent);
     if (m_setId != kAllSets && index.data(CardListModel::SetKeyRole).toString() != m_setId)
+        return false;
+    // Nome em qualquer idioma (português, inglês...), sem acentos
+    if (!m_searchKey.isEmpty() && !index.data(CardListModel::SearchKeyRole).toString().contains(m_searchKey))
         return false;
 
     // Biblioteca inteira: nem consulta a quantidade (uma busca por linha)
