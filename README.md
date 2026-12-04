@@ -10,7 +10,8 @@ avaliar esses decks com análises e simulações feitas localmente.
 Jogos suportados hoje: **Pokémon TCG** (físico e TCG Pocket) e
 **Magic: The Gathering**.
 
-> Versão atual: **1.1.0** — veja as [Novidades](CHANGELOG.md).
+> Versão atual: **1.1.0** — [baixar o instalador](https://github.com/WillianGotlibCaldas/VxCardBinder/releases/latest)
+> · veja as [Novidades](CHANGELOG.md).
 
 ## Funcionalidades
 
@@ -58,7 +59,9 @@ As regras de prioridade entre fontes e idiomas estão em
 
 ## Instalação
 
-Baixe o instalador `VxCardBinder-v<versão>.<build>-win64.exe` e execute.
+Baixe o instalador `VxCardBinder-v<versão>.<build>-win64.exe` da
+[página de Releases](https://github.com/WillianGotlibCaldas/VxCardBinder/releases/latest)
+e execute.
 O instalador está em português e inglês, cria atalho no Menu Iniciar (e,
 se escolhido, na Área de Trabalho) e atualiza uma versão anterior sem apagar
 a coleção, os decks ou as imagens do usuário.
