@@ -6,6 +6,7 @@
 #include "ui/card_delegate.h"
 #include "ui/card_list_model.h"
 #include "ui/deck_card_proxy.h"
+#include "ui/deck_analysis_view.h"
 #include "ui/deck_contents.h"
 #include "ui/image_cache.h"
 #include "ui/type_icon.h"
@@ -56,6 +57,7 @@ const QColor kUnknownColor(0x8A, 0x8A, 0x8A);
 // Tamanho das cartas escolhido por último (vale para todos os decks)
 const QString kCardScaleKey = QStringLiteral("decks/cardScale");
 const QString kCollectionOrderKey = QStringLiteral("decks/collectionNewestFirst");
+const QString kColumnsKey = QStringLiteral("decks/editorColumns"); // largura do painel de análise
 constexpr int kScaleWheelStep = 5; // % por "dente" da roda com Ctrl
 constexpr int kGridSpacing = 12;
 
@@ -167,12 +169,43 @@ DeckEditorPage::DeckEditorPage(vx::storage::DeckRepository *decks, vx::ui::CardL
     deckStack->addWidget(m_deckView);
     deckStack->addWidget(m_emptyDeckHint);
 
+    // À direita, a altura toda: Resumo, Avaliação, Simulação e Sugestões
+    m_analysisView = new vx::ui::DeckAnalysisView(m_contents->game(), createStatsPanel(), this);
+    m_analysisView->setMinimumWidth(300);
+    m_analysisView->setCandidateProvider([this]() -> const QList<vx::analysis::Candidate> & {
+        return suggestionCandidates();
+    });
+    m_analysisView->setCoOccurrenceProvider([this] {
+        vx::analysis::CoOccurrence co;
+        suggestionCandidates(); // garante o mapa id -> nome
+        for (const QStringList &ids : m_decks->loadDeckCardIds(m_deckId)) {
+            QStringList names;
+            for (const QString &id : ids)
+                names << m_candidateNames.value(id);
+            co.addDeck(names);
+        }
+        return co;
+    });
+    connect(m_analysisView, &vx::ui::DeckAnalysisView::addCardRequested, this,
+            [this](const QString &cardId, int variant) {
+                const QModelIndex index = m_cards->indexOfCard(cardId, variant);
+                if (index.isValid())
+                    addCard(index);
+            });
+    // Catálogo recarregado: novas cartas para sugerir
+    auto invalidateCandidates = [this] {
+        m_candidatesValid = false;
+        m_analysisView->invalidateSuggestions();
+    };
+    connect(cards, &QAbstractItemModel::modelReset, this, invalidateCandidates);
+    connect(cards, &QAbstractItemModel::rowsInserted, this, invalidateCandidates);
+    connect(cards, &QAbstractItemModel::rowsRemoved, this, invalidateCandidates);
+
     auto *top = new QWidget(this);
     auto *topLayout = new QHBoxLayout(top);
     topLayout->setContentsMargins(0, 0, 0, 0);
     topLayout->setSpacing(8);
     topLayout->addWidget(deckArea, 1);
-    topLayout->addWidget(createStatsPanel(), 0);
 
     // Embaixo: cartas da coleção (clique põe uma cópia no deck)
     m_collectionDelegate->setReadOnly(true);
@@ -200,11 +233,26 @@ DeckEditorPage::DeckEditorPage(vx::storage::DeckRepository *decks, vx::ui::CardL
     splitter->setStretchFactor(0, 1);
     splitter->setStretchFactor(1, 1);
 
+    // Esquerda: deck em cima, coleção embaixo. Direita: painel de análise.
+    auto *columns = new QSplitter(Qt::Horizontal, this);
+    columns->setObjectName(QStringLiteral("deckColumns"));
+    columns->addWidget(splitter);
+    columns->addWidget(m_analysisView);
+    columns->setChildrenCollapsible(false);
+    columns->setStretchFactor(0, 1);
+    columns->setStretchFactor(1, 0);
+    columns->setSizes({900, 380});
+    const QByteArray columnState = QSettings().value(kColumnsKey).toByteArray();
+    if (!columnState.isEmpty())
+        columns->restoreState(columnState);
+    connect(columns, &QSplitter::splitterMoved, this,
+            [columns] { QSettings().setValue(kColumnsKey, columns->saveState()); });
+
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(12, 8, 12, 8);
     layout->setSpacing(8);
     layout->addWidget(createHeader());
-    layout->addWidget(splitter, 1);
+    layout->addWidget(columns, 1);
 
     m_noticeTimer->setSingleShot(true);
     m_noticeTimer->setInterval(5000);
@@ -318,10 +366,9 @@ QWidget *DeckEditorPage::createStatsPanel()
     // Painel com rolagem: com o deck pequeno na tela, nada fica cortado
     auto *scroll = new QScrollArea(this);
     scroll->setObjectName(QStringLiteral("deckStats"));
-    scroll->setFixedWidth(270);
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scroll->setFrameShape(QFrame::StyledPanel);
+    scroll->setFrameShape(QFrame::NoFrame); // fica dentro da aba "Resumo"
     auto *panel = new QWidget(scroll);
     scroll->setWidget(panel);
 
@@ -724,7 +771,9 @@ void DeckEditorPage::openDeck(qint64 deckId, bool created)
     // Tipos atualizados: a sincronização pode ter trazido categorias novas.
     // Com leitor, já chegam prontos a cada recarga do catálogo; sem ele
     // (testes), lidos a cada abertura.
+    m_candidatesValid = false; // aponta para os tipos antigos
     m_contents->setCardTypes(m_cardTypesFromLoader ? m_cardTypes : m_decks->loadCardTypes());
+    m_analysisView->invalidateSuggestions(); // outros decks podem ter mudado
 
     QString name;
     vx::domain::DeckFormat format = vx::domain::DeckFormat::Standard;
@@ -765,8 +814,11 @@ void DeckEditorPage::setCardTypes(const vx::domain::DeckCardTypes &types)
     m_cardTypes = types;
     m_cardTypesFromLoader = true;
     // Deck aberto: estatísticas e filtros passam a usar os tipos novos
-    if (m_deckId > 0)
+    if (m_deckId > 0) {
+        m_candidatesValid = false; // aponta para os tipos antigos
         m_contents->setCardTypes(m_cardTypes);
+        m_analysisView->invalidateSuggestions();
+    }
 }
 
 void DeckEditorPage::addFromCollection(const QModelIndex &index)
@@ -895,6 +947,60 @@ void DeckEditorPage::updateStats()
     auto *stack = qobject_cast<QStackedLayout *>(m_deckView->parentWidget()->layout());
     if (stack)
         stack->setCurrentWidget(stats.total > 0 ? static_cast<QWidget *>(m_deckView) : m_emptyDeckHint);
+
+    // Avaliação, simulação e sugestões acompanham o deck
+    if (m_analysisView)
+        m_analysisView->setDeck(deckEntries(), rules, m_contents->format());
+}
+
+QList<vx::analysis::DeckEntry> DeckEditorPage::deckEntries() const
+{
+    // Uma entrada por carta: as cópias de todos os acabamentos somadas
+    QList<vx::analysis::DeckEntry> entries;
+    QHash<QString, int> indexById;
+    const vx::domain::DeckQuantities &cards = m_contents->cards();
+    for (const QString &key : m_contents->order()) {
+        const int quantity = cards.value(key);
+        if (quantity <= 0)
+            continue;
+        const QString cardId = key.left(key.lastIndexOf(u'#'));
+        auto it = indexById.constFind(cardId);
+        if (it != indexById.constEnd()) {
+            entries[it.value()].quantity += quantity;
+            continue;
+        }
+        indexById.insert(cardId, int(entries.size()));
+        entries.append(vx::analysis::DeckEntry{cardId, m_contents->nameOf(key), quantity,
+                                               m_contents->cardType(cardId)});
+    }
+    return entries;
+}
+
+const QList<vx::analysis::Candidate> &DeckEditorPage::suggestionCandidates()
+{
+    if (m_candidatesValid)
+        return m_candidates;
+    // Todas as linhas do catálogo (uma por acabamento), com o tipo da carta.
+    // Os ponteiros apontam para os tipos do DeckContents: a lista é refeita
+    // quando os tipos ou o catálogo mudam.
+    m_candidates.clear();
+    m_candidateNames.clear();
+    const vx::domain::DeckCardTypes &types = m_contents->cardTypes();
+    const int rows = m_cards->rowCount();
+    m_candidates.reserve(rows);
+    for (int row = 0; row < rows; ++row) {
+        const QModelIndex index = m_cards->index(row, 0);
+        const QString cardId = index.data(CardListModel::CardIdRole).toString();
+        auto type = types.constFind(cardId);
+        if (type == types.constEnd())
+            continue;
+        const QString name = index.data(Qt::DisplayRole).toString();
+        m_candidateNames.insert(cardId, name);
+        m_candidates.append(vx::analysis::Candidate{cardId, index.data(CardListModel::VariantRole).toInt(), name,
+                                                    index.data(CardListModel::QuantityRole).toInt(), &type.value()});
+    }
+    m_candidatesValid = true;
+    return m_candidates;
 }
 
 void DeckEditorPage::setDirty(bool dirty)

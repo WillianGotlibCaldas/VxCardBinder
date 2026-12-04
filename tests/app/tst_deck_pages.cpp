@@ -13,6 +13,7 @@
 #include "storage/image_repository.h"
 #include "ui/card_delegate.h"
 #include "ui/card_list_model.h"
+#include "ui/deck_analysis_view.h"
 #include "ui/deck_card_proxy.h"
 #include "ui/deck_tile_delegate.h"
 #include "ui/image_cache.h"
@@ -22,6 +23,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPushButton>
 #include <QListView>
 #include <QListWidget>
 #include <QNetworkAccessManager>
@@ -51,7 +53,7 @@ struct FakeCard
 // Coleção pequena: 5 Pikachu, 1 Estádio, 2 ACE SPEC diferentes, 12 Energias
 const FakeCard kCards[] = {
     {"sv1-1", "Pikachu", "Pokémon", "Comum", "{\"stage\":\"Básico\",\"types\":[\"Elétrico\"]}", 5},
-    {"sv1-2", "Raichu", "Pokémon", "Rara", "{\"stage\":\"Estágio 1\"}", 0},
+    {"sv1-2", "Raichu", "Pokémon", "Rara", "{\"stage\":\"Estágio 1\",\"evolveFrom\":\"Pikachu\"}", 0},
     {"sv1-3", "Arena de Batalha", "Treinador", "Incomum", "{\"trainerType\":\"Estádio\"}", 1},
     {"sv1-4", "Bola Mestra", "Treinador", "ACE SPEC Raro",
      "{\"trainerType\":\"Item\",\"legal\":{\"standard\":false,\"expanded\":true}}", 1},
@@ -377,6 +379,69 @@ private slots:
         QTest::mouseClick(deck->viewport(), Qt::LeftButton, {}, plus);
         QCOMPARE(deck->model()->index(0, 0).data(ui::CardListModel::QuantityRole).toInt(), before + 1);
         page.setLeavePrompt([] { return DeckEditorPage::LeaveChoice::Discard; });
+    }
+
+    // Painel à direita: avaliação, simulação e sugestões acompanham o deck
+    void analysisPanelFollowsDeck()
+    {
+        const qint64 deckId = m_decks->createDeck(QStringLiteral("Análise"));
+        QVERIFY(deckId > 0);
+        DeckEditorPage page(m_decks.get(), &m_model, m_images.get());
+        page.resize(1280, 860);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        page.openDeck(deckId, false);
+
+        auto *view = page.findChild<ui::DeckAnalysisView *>(QStringLiteral("deckAnalysis"));
+        QVERIFY(view);
+        QCOMPARE(view->tabText(ui::DeckAnalysisView::SummaryTab), QStringLiteral("Resumo"));
+        QCOMPARE(view->analysis().total, 0);
+
+        auto *collection = page.findChild<QListView *>(QStringLiteral("collectionView"));
+        auto click = [&](const QString &name, int times) {
+            for (int i = 0; i < times; ++i) {
+                const QModelIndex index = find(collection->model(), name);
+                QVERIFY2(index.isValid(), qPrintable(name));
+                collection->scrollTo(index);
+                QTest::mouseClick(collection->viewport(), Qt::LeftButton, {}, collection->visualRect(index).center());
+            }
+        };
+        click(QStringLiteral("Pikachu"), 4);
+        click(QStringLiteral("Energia de Raio"), 8);
+
+        // Avaliação: total e notas na hora
+        QCOMPARE(view->analysis().total, 12);
+        QCOMPARE(view->analysis().basics, 4);
+        QVERIFY(!view->analysis().scores.isEmpty());
+        view->setCurrentIndex(ui::DeckAnalysisView::EvaluationTab);
+        auto *overall = page.findChild<QLabel *>(QStringLiteral("overallScore"));
+        QVERIFY(overall);
+        QCOMPARE(overall->text(), QString::number(view->analysis().overall));
+
+        // Simulação: botão joga as partidas
+        view->setCurrentIndex(ui::DeckAnalysisView::SimulationTab);
+        auto *simulate = page.findChild<QPushButton *>(QStringLiteral("simulate"));
+        QVERIFY(simulate && simulate->isEnabled());
+        simulate->click();
+        QVERIFY(view->simulation().games > 0);
+        QVERIFY(!page.findChild<QLabel *>(QStringLiteral("simulationResult"))->text().isEmpty());
+
+        // Sugestões: Raichu evolui de Pikachu, que está no deck
+        view->setCurrentIndex(ui::DeckAnalysisView::SuggestionsTab);
+        QStringList names;
+        for (const analysis::Suggestion &s : view->suggestions())
+            names << s.name;
+        QVERIFY2(names.contains(QStringLiteral("Raichu")), qPrintable(names.join(u',')));
+        auto *list = page.findChild<QListWidget *>(QStringLiteral("suggestions"));
+        QVERIFY(list);
+        QCOMPARE(list->count(), int(view->suggestions().size()));
+
+        // Mudou o deck: a simulação fica marcada como desatualizada
+        click(QStringLiteral("Energia de Raio"), 1);
+        QVERIFY(page.findChild<QLabel *>(QStringLiteral("simulationStatus"))->text().contains(QStringLiteral("mudou")));
+        page.setLeavePrompt([] { return DeckEditorPage::LeaveChoice::Discard; });
+        QVERIFY(page.confirmLeave());
+        QVERIFY(m_decks->deleteDeck(deckId));
     }
 
     void listShowsSavedDeck()

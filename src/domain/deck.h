@@ -1,5 +1,7 @@
 #pragma once
 
+#include "domain/card_tags.h"
+
 #include <QHash>
 #include <QList>
 #include <QString>
@@ -199,6 +201,15 @@ struct DeckCardType
     // Demais formatos (Magic): int(DeckFormat) -> legalidade; ausente = desconhecida
     QHash<int, Legality> otherFormats;
 
+    // Para a análise do deck e as sugestões (não entram nas regras)
+    int manaValue = -1;         // Magic: valor de mana (cmc); -1 = não se aplica / desconhecido
+    quint16 producedMana = 0;   // Magic: cores de mana que a carta gera (bits de ElementType)
+    quint32 tags = 0;           // bits de CardTag, lidos do texto de regras
+    int attackCost = -1;        // Pokémon: Energias do ataque mais barato; -1 = sem ataque
+    quint16 attackElements = 0; // Pokémon: tipos de Energia pedidos nos ataques (sem Incolor)
+    QString evolvesFrom;        // Pokémon: nome do estágio anterior, em minúsculas
+    QStringList subtypes;       // Magic: subtipos de criatura (tribo), em inglês
+
     bool isStadium() const { return trainer == TrainerKind::Stadium; }
     bool isBasicPokemon() const { return kind == DeckCardKind::Pokemon && stage == PokemonStage::Basic; }
     Legality legality(DeckFormat format) const
@@ -236,6 +247,10 @@ struct DeckCardFields
     int legalExpanded = -1; // legal.expanded
     QStringList types;      // "Fire"/"Fogo", ... (Pokémon e Energia especial)
     QString name;           // nome da carta: tipo da Energia básica
+    // Para a análise (opcionais)
+    QString evolveFrom;              // nome do estágio anterior
+    QList<QStringList> attackCosts;  // custo de cada ataque: ["Fire", "Colorless"]
+    QString text;                    // efeitos, habilidades e textos dos ataques juntos
 };
 
 inline Legality legalityFrom(int value)
@@ -293,6 +308,17 @@ inline DeckCardType classifyDeckCard(const DeckCardFields &fields)
         if (type.elements == 0 && type.basicEnergy)
             type.elements = elementBitFromEnergyName(fields.name);
     }
+    type.tags = detectCardTags(fields.text);
+    if (type.kind == DeckCardKind::Pokemon) {
+        type.evolvesFrom = fields.evolveFrom.trimmed().toLower();
+        const quint16 colorless = elementBit(ElementType::Colorless);
+        for (const QStringList &cost : fields.attackCosts) {
+            if (type.attackCost < 0 || cost.size() < type.attackCost)
+                type.attackCost = int(cost.size());
+            for (const QString &element : cost)
+                type.attackElements |= elementBitFromName(element) & ~colorless;
+        }
+    }
     return type;
 }
 
@@ -315,6 +341,17 @@ inline void mergeDeckCardType(DeckCardType &into, const DeckCardType &other)
         if (theirs == Legality::Legal || (*mine == Legality::Unknown && theirs != Legality::Unknown))
             *mine = theirs;
     };
+    if (into.manaValue < 0)
+        into.manaValue = other.manaValue;
+    into.producedMana |= other.producedMana;
+    into.tags |= other.tags;
+    if (into.attackCost < 0)
+        into.attackCost = other.attackCost;
+    into.attackElements |= other.attackElements;
+    if (into.evolvesFrom.isEmpty())
+        into.evolvesFrom = other.evolvesFrom;
+    if (into.subtypes.isEmpty())
+        into.subtypes = other.subtypes;
     merge(&into.standard, other.standard);
     merge(&into.expanded, other.expanded);
     for (auto it = other.otherFormats.cbegin(); it != other.otherFormats.cend(); ++it) {
@@ -331,6 +368,9 @@ struct MagicCardFields
     QStringList colors;                // "W", "U"...; vazio = incolor
     QHash<QString, QString> legalities; // "standard" -> "legal" / "not_legal" / "banned" / "restricted"
     QString oracleText;                // texto de regras (para "any number of cards named")
+    // Para a análise (opcionais)
+    double manaValue = -1;      // "cmc"; < 0 = não informado
+    QStringList producedMana;   // "produced_mana": "W", "U", "B", "R", "G", "C"
 };
 
 // Tipo da carta de Magic para o deck: grupo pelo tipo principal da frente,
@@ -385,6 +425,22 @@ inline DeckCardType classifyMagicCard(const MagicCardFields &fields)
         if (value != Legality::Unknown)
             type.otherFormats.insert(int(format), value);
     }
+
+    // Análise: valor de mana, mana gerada, tribo e etiquetas do texto
+    if (fields.manaValue >= 0)
+        type.manaValue = int(fields.manaValue + 0.5);
+    for (const QString &color : fields.producedMana) {
+        if (color == QLatin1String("C"))
+            type.producedMana |= elementBit(ElementType::Colorless);
+        else
+            type.producedMana |= elementBitFromMagicColor(color);
+    }
+    if (type.kind == DeckCardKind::Creature) {
+        const QString sub = front.section(QStringLiteral(" — "), 1);
+        for (const QString &word : sub.split(u' ', Qt::SkipEmptyParts))
+            type.subtypes << word;
+    }
+    type.tags = detectCardTags(fields.oracleText);
     return type;
 }
 

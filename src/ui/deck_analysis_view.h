@@ -1,0 +1,111 @@
+#pragma once
+
+#include "analysis/deck_analysis.h"
+#include "analysis/deck_recommender.h"
+#include "analysis/goldfish.h"
+
+#include <QTabWidget>
+
+#include <functional>
+
+class QCheckBox;
+class QComboBox;
+class QLabel;
+class QListWidget;
+class QPushButton;
+class QTimer;
+class QVBoxLayout;
+
+namespace vx::ui {
+
+class BarChart;
+
+// Painel lateral do editor de deck, em abas:
+//   Resumo    : contagem por tipo e regras do formato (widget do editor)
+//   Avaliação : notas, gráficos, probabilidades e pontos fortes/fracos
+//   Simulação : N partidas jogadas sozinho (goldfish), com regras simples
+//   Sugestões : cartas que combinam com o deck; [+] põe no deck
+// Tudo calculado no computador, sem IA e sem internet.
+class DeckAnalysisView : public QTabWidget
+{
+    Q_OBJECT
+
+public:
+    using CandidateProvider = std::function<const QList<analysis::Candidate> &()>;
+    using CoOccurrenceProvider = std::function<analysis::CoOccurrence()>;
+
+    // `summary`: aba Resumo (o painel de estatísticas do editor)
+    DeckAnalysisView(domain::Game game, QWidget *summary, QWidget *parent = nullptr);
+
+    // Deck mudou: refaz a avaliação; simulação e sugestões ficam pendentes
+    // até a aba aparecer
+    void setDeck(const QList<analysis::DeckEntry> &entries, const domain::DeckRules &rules,
+                 domain::DeckFormat format);
+    // Cartas que podem ser sugeridas (catálogo) e decks salvos (coocorrência)
+    void setCandidateProvider(CandidateProvider provider) { m_candidates = std::move(provider); }
+    void setCoOccurrenceProvider(CoOccurrenceProvider provider) { m_coOccurrence = std::move(provider); }
+    // Catálogo ou decks salvos mudaram: as sugestões são refeitas
+    void invalidateSuggestions();
+
+    void refreshSuggestions();
+    void runSimulation();
+
+    const analysis::DeckAnalysis &analysis() const { return m_analysis; }
+    const QList<analysis::Suggestion> &suggestions() const { return m_suggestions; }
+    const analysis::SimulationResult &simulation() const { return m_simulation; }
+
+    // Índices das abas
+    enum Tab { SummaryTab, EvaluationTab, SimulationTab, SuggestionsTab };
+
+signals:
+    void addCardRequested(const QString &cardId, int variant);
+
+private:
+    QWidget *createEvaluationPage();
+    QWidget *createSimulationPage();
+    QWidget *createSuggestionsPage();
+    void updateEvaluation();
+    void updateSimulationView();
+    void updateSuggestionsView();
+    void onTabChanged(int index);
+
+    domain::Game m_game;
+    QList<analysis::DeckEntry> m_entries;
+    domain::DeckRules m_rules;
+    domain::DeckFormat m_format = domain::DeckFormat::Standard;
+    analysis::DeckAnalysis m_analysis;
+    analysis::SimulationResult m_simulation;
+    QList<analysis::Suggestion> m_suggestions;
+    CandidateProvider m_candidates;
+    CoOccurrenceProvider m_coOccurrence;
+    bool m_simulationStale = true;
+    bool m_suggestionsStale = true;
+
+    // Avaliação
+    QLabel *m_overallLabel = nullptr;
+    QLabel *m_overallCaption = nullptr;
+    QVBoxLayout *m_scoresLayout = nullptr;
+    BarChart *m_mainChart = nullptr;
+    QLabel *m_mainChartTitle = nullptr;
+    QLabel *m_colorsLabel = nullptr;
+    QVBoxLayout *m_probabilityLayout = nullptr;
+    QLabel *m_findingsLabel = nullptr;
+    QLabel *m_evaluationEmpty = nullptr;
+    QWidget *m_evaluationBody = nullptr;
+
+    // Simulação
+    QComboBox *m_gamesBox = nullptr;
+    QPushButton *m_simulateButton = nullptr;
+    QLabel *m_simulationStatus = nullptr;
+    QLabel *m_simulationLabel = nullptr;
+    BarChart *m_simulationChart = nullptr;
+    QLabel *m_simulationChartTitle = nullptr;
+
+    // Sugestões
+    QCheckBox *m_onlyOwned = nullptr;
+    QLabel *m_suggestionsStatus = nullptr;
+    QListWidget *m_suggestionList = nullptr;
+    QTimer *m_suggestionTimer = nullptr;
+};
+
+} // namespace vx::ui

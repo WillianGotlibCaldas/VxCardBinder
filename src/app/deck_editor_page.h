@@ -1,5 +1,6 @@
 #pragma once
 
+#include "analysis/deck_recommender.h"
 #include "domain/deck.h"
 
 #include <QHash>
@@ -26,6 +27,7 @@ class DeckRepository;
 namespace vx::ui {
 class CardDelegate;
 class CardListModel;
+class DeckAnalysisView;
 class DeckCardProxy;
 class DeckContents;
 class ImageCache;
@@ -33,10 +35,10 @@ class ImageCache;
 
 // Montagem de um deck:
 //   topo                : voltar, nome do deck, tamanho das cartas e "Salvar"
-//   em cima, à esquerda : cartas no deck (contador [-] [+] em cada uma)
-//   em cima, à direita  : estatísticas (total, Pokémon, Treinadores,
-//                         Ginásios/Estádios, ACE SPEC, Energias)
-//   embaixo             : cartas da coleção; clique coloca uma cópia no deck
+//   esquerda, em cima   : cartas no deck (contador [-] [+] em cada uma)
+//   esquerda, embaixo   : cartas da coleção; clique coloca uma cópia no deck
+//   direita (abas)      : Resumo (estatísticas e regras do formato),
+//                         Avaliação, Simulação e Sugestões (DeckAnalysisView)
 // Nada é salvo sozinho: "Salvar" (Ctrl+S) grava nome e cartas. Ao sair com
 // alterações pendentes, pergunta se quer salvar.
 class DeckEditorPage : public QWidget
@@ -99,6 +101,10 @@ private:
     void step(const QModelIndex &index, int delta);
     void addCard(const QModelIndex &catalogIndex);
     void updateStats();
+    // Cartas do deck para a análise (cópias dos acabamentos somadas)
+    QList<vx::analysis::DeckEntry> deckEntries() const;
+    // Cartas do catálogo que podem ser sugeridas (montada sob demanda)
+    const QList<vx::analysis::Candidate> &suggestionCandidates();
     void setDirty(bool dirty);
     void showNotice(const QString &text);
     LeaveChoice askToSave();
@@ -146,4 +152,10 @@ private:
     QCheckBox *m_showAll = nullptr;
     QCheckBox *m_onlyFormat = nullptr;
     QTimer *m_noticeTimer = nullptr;
+
+    // Painel de análise (Resumo, Avaliação, Simulação, Sugestões)
+    vx::ui::DeckAnalysisView *m_analysisView = nullptr;
+    QList<vx::analysis::Candidate> m_candidates;
+    QHash<QString, QString> m_candidateNames; // id -> nome (coocorrência)
+    bool m_candidatesValid = false;
 };
