@@ -7,6 +7,14 @@ abertura depois de cada atualização, com a seção da versão instalada em
 destaque. Os itens são em Markdown.
 -->
 
+## 1.1.0
+
+* Editor de deck com painel de análise em abas: Resumo, Avaliação, Simulação e Sugestões. Tudo calculado no computador, sem IA e sem internet, para Pokémon e Magic.
+* Avaliação do deck com nota geral e notas por aspecto, curva de mana ou composição do deck, fontes de cada cor, probabilidades da mão inicial e pontos fortes e fracos com o que fazer.
+* Simulação que joga o deck sozinho milhares de vezes para medir mulligans, mana travada, excesso de terrenos e em que turno o deck consegue atacar.
+* Sugestões de cartas que combinam com o deck: completam linhas de evolução, a Energia ou as cores que faltam, seguem o tema ou a tribo e aparecem junto nos seus outros decks. O botão [+] põe a carta no deck.
+* Busca por nome na Coleção (Minha coleção e Editar Coleção), que acha a carta pelo nome em português ou em inglês, sem diferenciar acentos. A busca do editor de deck também passou a aceitar os dois idiomas.
+
 ## 1.0.0
 
 * Nova tela inicial com um card por cardgame (Pokémon e Magic), com o logo do jogo e quantos decks e cartas você tem em cada um.
