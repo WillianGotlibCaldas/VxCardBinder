@@ -1,7 +1,11 @@
 #include "library_session.h"
 
+#include "catalog_loader.h"
+#include "image_thread.h"
 #include "game_services.h"
 #include "main_window.h"
+#include "sources_page.h"
+#include "updater_client.h"
 
 #include "foundation/app_paths.h"
 #include "services/image_library.h"
@@ -10,6 +14,7 @@
 #include "storage/database.h"
 #include "storage/deck_repository.h"
 #include "storage/image_repository.h"
+#include "ui/card_list_model.h"
 #include "ui/image_cache.h"
 
 #include <QMessageBox>
@@ -21,23 +26,7 @@ namespace {
 
 const QString kCurrentLibraryKey = QStringLiteral("library/current");
 
-// Jogo cujas fontes de dados ainda não existem: catálogo vazio, sem atualização
-class EmptyGameServices final : public GameServices
-{
-public:
-    void attach(MainWindow *) override {}
-};
-
 } // namespace
-
-std::unique_ptr<GameServices> createGameServices(const LibraryResources &resources)
-{
-    if (resources.info.id == QStringLiteral("pokemon"))
-        return createPokemonServices(resources);
-    if (resources.info.id == QStringLiteral("magic"))
-        return createMagicServices(resources);
-    return std::make_unique<EmptyGameServices>();
-}
 
 // A ordem dos membros é a ordem de criação; a destruição é a inversa
 // (janela primeiro, base por último).
@@ -58,10 +47,15 @@ struct LibrarySession::Parts
     std::unique_ptr<vx::storage::ImageRepository> imageRecords;
     std::unique_ptr<vx::storage::CollectionRepository> collection;
     std::unique_ptr<vx::storage::DeckRepository> decks;
-    std::unique_ptr<vx::services::ImageLibrary> imageLibrary;
     std::unique_ptr<vx::ui::ImageCache> images;
     std::unique_ptr<GameServices> game;
+    // Threads da janela (catálogo e imagens); vivem mais que ela
+    std::unique_ptr<CatalogLoader> loader;
+    std::unique_ptr<ImageThread> imageThread;
     std::unique_ptr<MainWindow> window;
+    // Canal com o atualizador (outro processo). Destruído primeiro: fechar a
+    // janela não espera downloads; o atualizador segue sozinho.
+    std::unique_ptr<UpdaterClient> updater;
 };
 
 LibrarySession::LibrarySession(std::unique_ptr<Parts> parts)
@@ -85,26 +79,40 @@ std::unique_ptr<LibrarySession> LibrarySession::open(const vx::foundation::Libra
     // Decks do usuário, montados com as cartas da coleção
     parts->decks = std::make_unique<vx::storage::DeckRepository>(db);
 
-    // Regra R4: biblioteca de imagens, uma pasta por jogo
-    parts->imageLibrary = std::make_unique<vx::services::ImageLibrary>(
-        &parts->network, parts->imageRecords.get(), parts->catalog.get(),
-        vx::foundation::imageLibraryDir(info.id), QStringLiteral("en"));
-    parts->images = std::make_unique<vx::ui::ImageCache>(parts->imageLibrary.get());
+    // Imagens da janela: pedidas aqui, procuradas, baixadas e decodificadas
+    // na thread de imagens (regra R4: biblioteca de imagens, uma pasta por jogo)
+    parts->images = std::make_unique<vx::ui::ImageCache>();
 
     LibraryResources resources;
     resources.info = info;
     resources.network = &parts->network;
     resources.catalog = parts->catalog.get();
     resources.imageRecords = parts->imageRecords.get();
-    resources.imageLibrary = parts->imageLibrary.get();
     // Antes da janela: o módulo ajusta a prioridade de idiomas do catálogo
     parts->game = createGameServices(resources);
+    parts->game->configureCatalog(parts->catalog.get());
     parts->decks->setGame(parts->game->game());
 
+    // A primeira leitura do catálogo começa já, fora da thread da janela
+    parts->loader = std::make_unique<CatalogLoader>(parts->game.get(), info);
+    parts->loader->start();
+    parts->imageThread = std::make_unique<ImageThread>(parts->game.get(), info);
+    QObject::connect(parts->images.get(), &vx::ui::ImageCache::imageRequested, parts->imageThread.get(),
+                     &ImageThread::request);
+    QObject::connect(parts->imageThread.get(), &ImageThread::delivered, parts->images.get(),
+                     &vx::ui::ImageCache::deliverImage);
+    QObject::connect(parts->loader.get(), &CatalogLoader::loaded, parts->images.get(),
+                     &vx::ui::ImageCache::clearUnavailable);
+    parts->imageThread->start();
+
     parts->window = std::make_unique<MainWindow>(info, parts->catalog.get(), parts->collection.get(),
-                                                 parts->decks.get(), parts->game->sources(), parts->images.get());
-    QObject::connect(parts->imageLibrary.get(), &vx::services::ImageLibrary::statusChanged,
-                     parts->window.get(), &MainWindow::showStatus);
+                                                 parts->decks.get(), parts->game->hasSources(), parts->images.get(),
+                                                 parts->loader.get());
+    // "Fontes de dados": os números são contados na thread de leitura
+    SourcesPage *sourcesPage = parts->window->sourcesPage();
+    QObject::connect(sourcesPage, &SourcesPage::snapshotRequested, parts->loader.get(),
+                     &CatalogLoader::requestSources);
+    QObject::connect(parts->loader.get(), &CatalogLoader::sourcesLoaded, sourcesPage, &SourcesPage::showSnapshot);
     return std::unique_ptr<LibrarySession>(new LibrarySession(std::move(parts)));
 }
 
@@ -120,7 +128,31 @@ MainWindow *LibrarySession::window() const
 
 void LibrarySession::start()
 {
-    m_parts->game->attach(m_parts->window.get());
+    if (m_parts->updater)
+        return;
+    MainWindow *window = m_parts->window.get();
+    m_parts->updater = std::make_unique<UpdaterClient>(m_parts->info.id);
+    UpdaterClient *updater = m_parts->updater.get();
+
+    // Catálogo, detalhes e imagens são baixados e gravados no atualizador,
+    // outro processo; aqui só chegam os resultados, já gravados na base
+    QObject::connect(updater, &UpdaterClient::catalogChanged, window, &MainWindow::reloadCatalog);
+    QObject::connect(updater, &UpdaterClient::raritiesUpdated, window->model(),
+                     &vx::ui::CardListModel::applyRarity);
+    QObject::connect(updater, &UpdaterClient::raritiesChecked, window->model(),
+                     &vx::ui::CardListModel::markRaritiesChecked);
+    QObject::connect(updater, &UpdaterClient::cardDetailsSaved, window->model(),
+                     &vx::ui::CardListModel::applyCardDetails);
+    QObject::connect(window, &MainWindow::priorityCardsChanged, updater, &UpdaterClient::prioritize);
+    QObject::connect(window, &MainWindow::updaterProgressRequested, updater, &UpdaterClient::showProgress);
+
+    // "Atualizar" (Fontes de dados) pede a sequência ao atualizador; o botão
+    // fica desligado até ela terminar
+    SourcesPage *sourcesPage = window->sourcesPage();
+    QObject::connect(sourcesPage, &SourcesPage::updateRequested, updater, &UpdaterClient::requestUpdate);
+    QObject::connect(updater, &UpdaterClient::runningChanged, sourcesPage, &SourcesPage::setUpdating);
+    if (m_parts->game->hasSources())
+        updater->start();
 }
 
 LibrarySwitcher::LibrarySwitcher(QObject *parent)

@@ -151,6 +151,10 @@ reiniciar; a última escolha fica em `QSettings` (`library/current`).
 | `app/LibrarySession` | Uma biblioteca aberta: base, repositórios, imagens, módulo do jogo e janela |
 | `app/LibrarySwitcher` | Troca de biblioteca; a anterior só fecha depois que a nova abre |
 | `app/GameServices` | Módulo do jogo: fontes, regras de idioma, sequência de atualização |
+| `updater/` (`VxCardBinderUpdater.exe`) | Atualizador: programa à parte, com janela de progresso (ver abaixo) |
+| `app/DownloadThread` + `DownloadPipeline` | Sequência de downloads de uma biblioteca, dentro do atualizador |
+| `app/UpdaterClient` + `app/updater_protocol` | Canal local entre a janela e o atualizador |
+| `app/CatalogLoader`, `app/ImageThread` | Leitura do catálogo e imagens da janela fora da thread dela |
 | `app/pokemon_services.cpp` | Módulo Pokémon (TCGdex, base do Pocket, pokemontcg.io) |
 | `app/magic_services.cpp` | Módulo Magic (Scryfall, MTGJSON) |
 | `app/SourcesPage` + `SourcesDescription` | "Fontes de dados": cada módulo descreve as suas fontes |
@@ -161,6 +165,58 @@ Para um jogo novo: incluir em `libraries()`, escrever o módulo e ligá-lo em
 `createGameServices`; se tiver regras de deck próprias, um valor em
 `domain::Game` com formatos (`gameFormats`), regras (`deckRules`), cores
 (`gameElements`) e grupos (`DeckCardProxy::kindFilters`).
+
+Atualizador em processo separado (`VxCardBinderUpdater.exe`, ao lado do
+`VxCardBinder.exe`): a janela o abre ao iniciar (`UpdaterClient`) e não divide
+CPU, memória nem thread com ele. Ele roda a sequência de atualização de cada
+biblioteca pedida (`GameServices::createDownloads`) numa `DownloadThread`,
+com conexão própria à base (`vx_<id>_downloads`), rede própria e uma
+`ImageLibrary` só para as imagens em segundo plano, com prioridade de
+processo abaixo do normal.
+
+- Janela de progresso própria: uma linha por etapa (catálogo, português,
+  detalhes, imagens...) com barra e último status, histórico e "Atualizar
+  agora". Fechar esconde no ícone da bandeja; "Sair do atualizador" encerra.
+  "Mostrar esta janela ao abrir o VxCardBinder" fica nas configurações.
+- Canal local (`QLocalSocket`, uma linha JSON por mensagem, ver
+  `updater_protocol.h`): a janela assina a biblioteca aberta (`hello`), pede
+  "Atualizar" (`update`) e prioridade para as cartas visíveis (`prioritize`);
+  recebe catálogo alterado, raridades, detalhes e o estado da sequência.
+  Arquivo > "Progresso da atualização..." mostra a janela do atualizador.
+- Um atualizador por pasta de dados (trava `updater.lock` em
+  `%LOCALAPPDATA%\VxCardBinder`). Se ele cair, a janela continua e o reabre.
+- Fecha sozinho quando nenhuma janela está conectada e nenhuma sequência
+  está em andamento. Fechar a janela no meio da atualização não a interrompe.
+- Também calcula os acabamentos das cartas (coluna `cards.variants`) a partir
+  do JSON de origem, em lotes, depois de cada gravação: a leitura do catálogo
+  na janela não abre os JSONs (15 s -> ~2,5 s na Magic).
+
+As imagens que a janela exibe continuam vindo da `ImageThread` da janela.
+As regras de idioma (`configureCatalog`) valem para todos os catálogos.
+Diagnóstico: `VX_STALL_LOG=<arquivo>` grava cada travada da janela acima de
+50 ms.
+
+A janela também não lê a base nem o disco na própria thread. Cada parte
+abaixo tem thread e conexão próprias:
+
+| Thread | Conexão | O que faz |
+|---|---|---|
+| `DownloadThread` (atualizador) | `vx_<id>_downloads` | Atualização do catálogo, detalhes e imagens em segundo plano |
+| `CatalogLoader` | `vx_<id>_reader` | Lê o catálogo, as coleções do menu, os índices do modelo e os tipos de carta do editor de decks; conta os números de "Fontes de dados" |
+| `ImageThread` | `vx_<id>_images` | Imagens que a janela pede: procura, baixa, grava e decodifica |
+
+- `CatalogLoader` lê de novo quando o atualizador avisa que o catálogo
+  mudou, no máximo uma vez por minuto, e só entrega à janela um catálogo
+  diferente do anterior. Na Magic (100 mil cartas) a leitura leva ~2,5 s;
+  aplicar na janela, uma pausa de ~0,1 s (índices do modelo já prontos).
+- Tipos das cartas para o editor de decks (`DeckRepository::loadCardTypes`,
+  JSON de todas as cartas) também saem da thread de leitura, logo depois de
+  cada catálogo novo: abrir um deck não lê a base na janela.
+- `ImageCache` sem biblioteca pede por sinal (`imageRequested`) e recebe a
+  imagem pronta (`deliverImage`); símbolos que chegam juntos são avisados
+  em lote (`setSymbolsReady`).
+- "Fontes de dados" pede os números ao aparecer (`snapshotRequested`) e
+  recebe tudo de uma vez (`SourcesSnapshot`).
 
 Decks de Magic:
 

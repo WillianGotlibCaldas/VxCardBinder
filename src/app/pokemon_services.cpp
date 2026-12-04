@@ -1,5 +1,4 @@
 #include "game_services.h"
-#include "main_window.h"
 #include "sources_page.h"
 
 #include "catalog_sources/pocket_database_client.h"
@@ -14,14 +13,12 @@
 #include "services/pokemon_tcg_image_service.h"
 #include "storage/catalog_repository.h"
 #include "storage/image_repository.h"
-#include "ui/card_list_model.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStringList>
-#include <QTimer>
 
 namespace {
 
@@ -148,12 +145,14 @@ private:
     vx::storage::ImageRepository *m_images;
 };
 
-class PokemonServices final : public GameServices
+// Sequência de downloads do Pokémon, na thread de downloads:
+// catálogo do TCGdex -> base do Pocket -> segundo plano (detalhes e imagens).
+// As cartas visíveis são atendidas a qualquer momento.
+class PokemonDownloads final : public DownloadPipeline
 {
 public:
-    explicit PokemonServices(const LibraryResources &resources)
+    explicit PokemonDownloads(const LibraryResources &resources)
         : m_resources(resources)
-        , m_sources(resources.catalog, resources.imageRecords)
         , m_tcgdex(resources.network)
         , m_sync(&m_tcgdex, resources.catalog, tcgdexLanguages())
         , m_pocketDb(resources.network, QStringLiteral("pt"), kPocketDbLanguage)
@@ -167,70 +166,45 @@ public:
         , m_pokemonTcg(resources.network)
         , m_pokemonTcgImages(&m_pokemonTcg, resources.catalog)
     {
-        resources.catalog->setLanguagePriority(
-            {QStringLiteral("pt-br"), kPocketDbLanguage, QStringLiteral("pt"), QStringLiteral("en")});
-        // TCG Pocket é digital: só existe a versão básica (B)
-        resources.catalog->setNormalOnlyLanguages({kPocketDbLanguage});
-    }
-
-    const SourcesDescription *sources() const override { return &m_sources; }
-
-    void attach(MainWindow *window) override
-    {
         using namespace vx::services;
-        QObject::connect(&m_sync, &CatalogSyncService::catalogChanged, window, &MainWindow::reloadCatalog);
-        QObject::connect(&m_sync, &CatalogSyncService::raritiesUpdated, window->model(),
-                         &vx::ui::CardListModel::applyRarity);
-        QObject::connect(&m_sync, &CatalogSyncService::raritiesChecked, window->model(),
-                         &vx::ui::CardListModel::markRaritiesChecked);
-        QObject::connect(&m_sync, &CatalogSyncService::statusChanged, window, &MainWindow::showStatus);
-        QObject::connect(&m_pocketImport, &PocketDatabaseImportService::catalogChanged,
-                         window, &MainWindow::reloadCatalog);
-        QObject::connect(&m_pocketImport, &PocketDatabaseImportService::statusChanged,
-                         window, &MainWindow::showStatus);
-        QObject::connect(window, &MainWindow::priorityCardsChanged,
-                         &m_details, &CardDetailCollector::prioritize);
-        QObject::connect(&m_details, &CardDetailCollector::cardDetailsSaved,
-                         window->model(), &vx::ui::CardListModel::applyCardDetails);
-        QObject::connect(&m_details, &CardDetailCollector::statusChanged,
-                         window, &MainWindow::showStatus);
-        QObject::connect(&m_pocketImages, &PocketImagePackService::statusChanged,
-                         window, &MainWindow::showStatus);
+        connect(&m_sync, &CatalogSyncService::catalogChanged, this, &DownloadPipeline::catalogChanged);
+        connect(&m_sync, &CatalogSyncService::raritiesUpdated, this, &DownloadPipeline::raritiesUpdated);
+        connect(&m_sync, &CatalogSyncService::raritiesChecked, this, &DownloadPipeline::raritiesChecked);
+        forwardStatus(&m_sync, &CatalogSyncService::statusChanged, stages::catalog());
+        connect(&m_pocketImport, &PocketDatabaseImportService::catalogChanged,
+                this, &DownloadPipeline::catalogChanged);
+        forwardStatus(&m_pocketImport, &PocketDatabaseImportService::statusChanged,
+                      QStringLiteral("Base do TCG Pocket"));
+        connect(&m_details, &CardDetailCollector::cardDetailsSaved, this, &DownloadPipeline::cardDetailsSaved);
+        forwardStatus(&m_details, &CardDetailCollector::statusChanged, stages::details());
+        forwardStatus(&m_pocketImages, &PocketImagePackService::statusChanged,
+                      QStringLiteral("Imagens do TCG Pocket"));
         // Imagens novas na pasta: recarrega a grade para exibi-las
-        QObject::connect(&m_pocketImages, &PocketImagePackService::imagesInstalled,
-                         window, &MainWindow::reloadCatalog);
-        QObject::connect(&m_pokemonTcgImages, &PokemonTcgImageService::statusChanged,
-                         window, &MainWindow::showStatus);
-        QObject::connect(&m_pokemonTcgImages, &PokemonTcgImageService::imagesFound,
-                         window, &MainWindow::reloadCatalog);
-        QObject::connect(&m_pokemonTcgImages, &PokemonTcgImageService::setSymbolsFound,
-                         window, &MainWindow::reloadCatalog);
+        connect(&m_pocketImages, &PocketImagePackService::imagesInstalled, this, &DownloadPipeline::catalogChanged);
+        forwardStatus(&m_pokemonTcgImages, &PokemonTcgImageService::statusChanged, stages::extraImages());
+        connect(&m_pokemonTcgImages, &PokemonTcgImageService::imagesFound, this, &DownloadPipeline::catalogChanged);
+        connect(&m_pokemonTcgImages, &PokemonTcgImageService::setSymbolsFound,
+                this, &DownloadPipeline::catalogChanged);
 
-        // Ordem: catálogo do TCGdex -> base do Pocket -> segundo plano (detalhes e
-        // imagens). As cartas visíveis são atendidas a qualquer momento.
-        QObject::connect(&m_sync, &CatalogSyncService::finished,
-                         &m_pocketImport, &PocketDatabaseImportService::start);
-        QObject::connect(&m_pocketImport, &PocketDatabaseImportService::finished,
-                         &m_details, &CardDetailCollector::startBackground);
-        QObject::connect(&m_pocketImport, &PocketDatabaseImportService::finished,
-                         m_resources.imageLibrary, &ImageLibrary::startBackground);
-        QObject::connect(&m_pocketImport, &PocketDatabaseImportService::finished,
-                         &m_pocketImages, &PocketImagePackService::start);
-        QObject::connect(&m_pocketImages, &PocketImagePackService::finished,
-                         &m_pokemonTcgImages, &PokemonTcgImageService::start);
+        connect(&m_sync, &CatalogSyncService::finished, &m_pocketImport, &PocketDatabaseImportService::start);
+        connect(&m_pocketImport, &PocketDatabaseImportService::finished,
+                &m_details, &CardDetailCollector::startBackground);
+        connect(&m_pocketImport, &PocketDatabaseImportService::finished,
+                m_resources.imageLibrary, &ImageLibrary::startBackground);
+        connect(&m_pocketImport, &PocketDatabaseImportService::finished,
+                &m_pocketImages, &PocketImagePackService::start);
+        connect(&m_pocketImages, &PocketImagePackService::finished,
+                &m_pokemonTcgImages, &PokemonTcgImageService::start);
         // "Atualizar" (Fontes de dados) roda a mesma sequência; o botão fica
         // desligado até a última etapa (pokemontcg.io) terminar
-        SourcesPage *sourcesPage = window->sourcesPage();
-        QObject::connect(sourcesPage, &SourcesPage::updateRequested, &m_sync, &CatalogSyncService::start);
-        QObject::connect(&m_pokemonTcgImages, &PokemonTcgImageService::finished, sourcesPage,
-                         [sourcesPage] { sourcesPage->setUpdating(false); });
-        sourcesPage->setUpdating(true);
-        QTimer::singleShot(0, &m_sync, &CatalogSyncService::start);
+        connect(&m_pokemonTcgImages, &PokemonTcgImageService::finished, this, &DownloadPipeline::finished);
     }
+
+    void start() override { m_sync.start(); }
+    void prioritize(const QStringList &cardIds) override { m_details.prioritize(cardIds); }
 
 private:
     LibraryResources m_resources;
-    PokemonSources m_sources;
     vx::catalog_sources::TcgdexClient m_tcgdex;
     vx::services::CatalogSyncService m_sync;
     vx::catalog_sources::PocketDatabaseClient m_pocketDb;
@@ -241,9 +215,34 @@ private:
     vx::services::PokemonTcgImageService m_pokemonTcgImages;
 };
 
+class PokemonServices final : public GameServices
+{
+public:
+    bool hasSources() const override { return true; }
+    std::unique_ptr<SourcesDescription> createSources(vx::storage::CatalogRepository *catalog,
+                                                      vx::storage::ImageRepository *images) const override
+    {
+        return std::make_unique<PokemonSources>(catalog, images);
+    }
+
+    void configureCatalog(vx::storage::CatalogRepository *catalog) const override
+    {
+        catalog->setLanguagePriority(
+            {QStringLiteral("pt-br"), kPocketDbLanguage, QStringLiteral("pt"), QStringLiteral("en")});
+        // TCG Pocket é digital: só existe a versão básica (B)
+        catalog->setNormalOnlyLanguages({kPocketDbLanguage});
+    }
+
+    std::unique_ptr<DownloadPipeline> createDownloads(const LibraryResources &resources) const override
+    {
+        return std::make_unique<PokemonDownloads>(resources);
+    }
+};
+
 } // namespace
 
 std::unique_ptr<GameServices> createPokemonServices(const LibraryResources &resources)
 {
-    return std::make_unique<PokemonServices>(resources);
+    Q_UNUSED(resources) // a janela e as threads montam as próprias partes
+    return std::make_unique<PokemonServices>();
 }

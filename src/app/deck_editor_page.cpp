@@ -146,7 +146,7 @@ DeckEditorPage::DeckEditorPage(vx::storage::DeckRepository *decks, vx::ui::CardL
     m_contents->setGame(decks->game());
     // Símbolos de Magic chegam depois do primeiro desenho dos filtros
     if (m_contents->game() == vx::domain::Game::Magic && images)
-        connect(images, &vx::ui::ImageCache::setSymbolReady, this, &DeckEditorPage::refreshIconFilters);
+        connect(images, &vx::ui::ImageCache::setSymbolsReady, this, &DeckEditorPage::refreshIconFilters);
     m_deckProxy->setSourceModel(cards);
     m_collectionProxy->setSourceModel(cards);
 
@@ -721,8 +721,10 @@ void DeckEditorPage::openDeck(qint64 deckId, bool created)
     m_deckId = deckId;
     m_notice->clear();
 
-    // Tipos lidos a cada abertura: a sincronização pode ter trazido categorias novas
-    m_contents->setCardTypes(m_decks->loadCardTypes());
+    // Tipos atualizados: a sincronização pode ter trazido categorias novas.
+    // Com leitor, já chegam prontos a cada recarga do catálogo; sem ele
+    // (testes), lidos a cada abertura.
+    m_contents->setCardTypes(m_cardTypesFromLoader ? m_cardTypes : m_decks->loadCardTypes());
 
     QString name;
     vx::domain::DeckFormat format = vx::domain::DeckFormat::Standard;
@@ -756,6 +758,15 @@ void DeckEditorPage::openDeck(qint64 deckId, bool created)
     } else {
         m_collectionView->setFocus();
     }
+}
+
+void DeckEditorPage::setCardTypes(const vx::domain::DeckCardTypes &types)
+{
+    m_cardTypes = types;
+    m_cardTypesFromLoader = true;
+    // Deck aberto: estatísticas e filtros passam a usar os tipos novos
+    if (m_deckId > 0)
+        m_contents->setCardTypes(m_cardTypes);
 }
 
 void DeckEditorPage::addFromCollection(const QModelIndex &index)

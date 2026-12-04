@@ -1,5 +1,4 @@
 #include "game_services.h"
-#include "main_window.h"
 #include "sources_page.h"
 
 #include "catalog_sources/mtgjson_client.h"
@@ -11,7 +10,6 @@
 #include "storage/image_repository.h"
 
 #include <QCoreApplication>
-#include <QTimer>
 
 namespace {
 
@@ -90,59 +88,68 @@ private:
     vx::storage::ImageRepository *m_images;
 };
 
-class MagicServices final : public GameServices
+// Sequência de downloads de Magic, na thread de downloads:
+// Scryfall -> MTGJSON (português que falta) -> imagens em segundo plano.
+// As cartas visíveis têm imagem a qualquer momento.
+class MagicDownloads final : public DownloadPipeline
 {
 public:
-    explicit MagicServices(const LibraryResources &resources)
-        : m_resources(resources)
-        , m_sources(resources.catalog, resources.imageRecords)
-        , m_scryfall(resources.network)
+    explicit MagicDownloads(const LibraryResources &resources)
+        : m_scryfall(resources.network)
         , m_sync(&m_scryfall, resources.catalog)
         , m_mtgjson(resources.network)
         , m_mtgjsonImport(&m_mtgjson, resources.catalog)
     {
-        resources.catalog->setLanguagePriority(
-            {kScryfallPortuguese, vx::services::MtgjsonImportService::kLanguage, kDefaultLanguage});
-        resources.catalog->setNormalOnlyLanguages({});
-    }
-
-    const SourcesDescription *sources() const override { return &m_sources; }
-    vx::domain::Game game() const override { return vx::domain::Game::Magic; }
-
-    void attach(MainWindow *window) override
-    {
         using namespace vx::services;
-        QObject::connect(&m_sync, &MagicCatalogSync::catalogChanged, window, &MainWindow::reloadCatalog);
-        QObject::connect(&m_sync, &MagicCatalogSync::statusChanged, window, &MainWindow::showStatus);
-        QObject::connect(&m_mtgjsonImport, &MtgjsonImportService::catalogChanged, window, &MainWindow::reloadCatalog);
-        QObject::connect(&m_mtgjsonImport, &MtgjsonImportService::statusChanged, window, &MainWindow::showStatus);
+        connect(&m_sync, &MagicCatalogSync::catalogChanged, this, &DownloadPipeline::catalogChanged);
+        forwardStatus(&m_sync, &MagicCatalogSync::statusChanged, stages::catalog());
+        connect(&m_mtgjsonImport, &MtgjsonImportService::catalogChanged, this, &DownloadPipeline::catalogChanged);
+        forwardStatus(&m_mtgjsonImport, &MtgjsonImportService::statusChanged, stages::translations());
 
-        // Ordem: Scryfall -> MTGJSON (português que falta) -> imagens em segundo plano.
-        // As cartas visíveis têm imagem a qualquer momento.
-        QObject::connect(&m_sync, &MagicCatalogSync::finished, &m_mtgjsonImport, &MtgjsonImportService::start);
-        QObject::connect(&m_mtgjsonImport, &MtgjsonImportService::finished, m_resources.imageLibrary,
-                         &ImageLibrary::startBackground);
-
-        SourcesPage *sourcesPage = window->sourcesPage();
-        QObject::connect(sourcesPage, &SourcesPage::updateRequested, &m_sync, &MagicCatalogSync::start);
-        QObject::connect(&m_mtgjsonImport, &MtgjsonImportService::finished, sourcesPage,
-                         [sourcesPage] { sourcesPage->setUpdating(false); });
-        sourcesPage->setUpdating(true);
-        QTimer::singleShot(0, &m_sync, &MagicCatalogSync::start);
+        connect(&m_sync, &MagicCatalogSync::finished, &m_mtgjsonImport, &MtgjsonImportService::start);
+        connect(&m_mtgjsonImport, &MtgjsonImportService::finished, resources.imageLibrary,
+                &ImageLibrary::startBackground);
+        // "Atualizar" volta a ficar disponível quando o MTGJSON termina
+        connect(&m_mtgjsonImport, &MtgjsonImportService::finished, this, &DownloadPipeline::finished);
     }
+
+    void start() override { m_sync.start(); }
 
 private:
-    LibraryResources m_resources;
-    MagicSources m_sources;
     vx::catalog_sources::ScryfallClient m_scryfall;
     vx::services::MagicCatalogSync m_sync;
     vx::catalog_sources::MtgjsonClient m_mtgjson;
     vx::services::MtgjsonImportService m_mtgjsonImport;
 };
 
+class MagicServices final : public GameServices
+{
+public:
+    bool hasSources() const override { return true; }
+    std::unique_ptr<SourcesDescription> createSources(vx::storage::CatalogRepository *catalog,
+                                                      vx::storage::ImageRepository *images) const override
+    {
+        return std::make_unique<MagicSources>(catalog, images);
+    }
+    vx::domain::Game game() const override { return vx::domain::Game::Magic; }
+
+    void configureCatalog(vx::storage::CatalogRepository *catalog) const override
+    {
+        catalog->setLanguagePriority(
+            {kScryfallPortuguese, vx::services::MtgjsonImportService::kLanguage, kDefaultLanguage});
+        catalog->setNormalOnlyLanguages({});
+    }
+
+    std::unique_ptr<DownloadPipeline> createDownloads(const LibraryResources &resources) const override
+    {
+        return std::make_unique<MagicDownloads>(resources);
+    }
+};
+
 } // namespace
 
 std::unique_ptr<GameServices> createMagicServices(const LibraryResources &resources)
 {
-    return std::make_unique<MagicServices>(resources);
+    Q_UNUSED(resources) // a janela e as threads montam as próprias partes
+    return std::make_unique<MagicServices>();
 }

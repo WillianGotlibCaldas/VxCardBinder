@@ -107,6 +107,11 @@ public:
     // JSON original guardado de uma carta (vazio se não houver).
     QString cardSourceJson(const QString &language, const QString &id) const;
 
+    // Calcula os acabamentos (coluna variants) das cartas cujo JSON mudou, até
+    // limit cartas por chamada, numa transação. Devolve quantas calculou; 0 =
+    // nada pendente. A leitura do catálogo fica rápida sem abrir os JSONs.
+    int fillMissingVariants(int limit = 2000);
+
     // Idiomas em ordem de preferência para a leitura do catálogo (regra R1,
     // docs/regras-catalogo.md). Idiomas fora da lista não são exibidos.
     void setLanguagePriority(QStringList languages) { m_languagePriority = std::move(languages); }

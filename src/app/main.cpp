@@ -6,7 +6,51 @@
 #include "services/image_library.h"
 
 #include <QApplication>
+#include <QElapsedTimer>
+#include <QFile>
 #include <QMessageBox>
+#include <QTimer>
+
+namespace {
+
+// Diagnóstico de travadas da janela: um timer curto na thread da janela; se
+// ele atrasa, algo segurou a thread. Desligado sem a variável de ambiente.
+class StallWatch
+{
+public:
+    explicit StallWatch(const QString &logPath)
+    {
+        if (logPath.isEmpty())
+            return;
+        m_log.setFileName(logPath);
+        if (!m_log.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
+            return;
+        m_clock.start();
+        m_last = 0;
+        m_timer.setTimerType(Qt::PreciseTimer);
+        m_timer.setInterval(kTickMs);
+        QObject::connect(&m_timer, &QTimer::timeout, [this] {
+            const qint64 now = m_clock.elapsed();
+            const qint64 gap = now - m_last - kTickMs;
+            if (gap >= kStallMs) {
+                m_log.write(QStringLiteral("%1 stall %2ms\n").arg(now).arg(gap).toUtf8());
+                m_log.flush();
+            }
+            m_last = now;
+        });
+        m_timer.start();
+    }
+
+private:
+    static constexpr int kTickMs = 10;
+    static constexpr int kStallMs = 50;
+    QFile m_log;
+    QElapsedTimer m_clock;
+    QTimer m_timer;
+    qint64 m_last = 0;
+};
+
+} // namespace
 
 int main(int argc, char *argv[])
 {
@@ -30,6 +74,10 @@ int main(int argc, char *argv[])
     // Regra R4: aproveita o cache de imagens ainda mais antigo, se existir
     vx::services::ImageLibrary::adoptLegacyCache(vx::foundation::imageCacheDir(),
                                                  vx::foundation::imageLibraryDir(legacyId));
+
+    // Diagnóstico: VX_STALL_LOG=<arquivo> grava cada travada da janela acima de
+    // 50 ms (a thread da janela deixou de atender eventos por esse tempo)
+    StallWatch stallWatch(qEnvironmentVariable("VX_STALL_LOG"));
 
     // Uma biblioteca aberta por vez; troca pelo menu Arquivo
     LibrarySwitcher switcher;

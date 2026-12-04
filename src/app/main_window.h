@@ -1,7 +1,9 @@
 #pragma once
 
+#include "domain/catalog.h"
 #include "foundation/libraries.h"
 
+#include <QList>
 #include <QMainWindow>
 
 class QAction;
@@ -16,10 +18,10 @@ class QToolBar;
 class QTreeWidget;
 class QTreeWidgetItem;
 
+class CatalogLoader;
 class DeckEditorPage;
 class DeckListPage;
 class MainMenu;
-class SourcesDescription;
 class SourcesPage;
 
 namespace vx::storage {
@@ -35,6 +37,7 @@ class CardRowDelegate;
 class CardRowHeader;
 class CardListModel;
 class ImageCache;
+struct CatalogIndex;
 }
 
 // Janela principal do VxCardBinder. Abre no menu principal, que leva aos
@@ -50,13 +53,15 @@ class MainWindow : public QMainWindow
     Q_OBJECT
 
 public:
-    // sources pode ser nullptr: jogo ainda sem fontes de dados ("Fontes de dados" some)
+    // hasSources false: jogo ainda sem fontes de dados ("Fontes de dados" some).
+    // loader: lê o catálogo em outra thread; nullptr lê na thread da janela.
     MainWindow(const vx::foundation::LibraryInfo &library,
                vx::storage::CatalogRepository *repository,
                vx::storage::CollectionRepository *collection,
                vx::storage::DeckRepository *decks,
-               const SourcesDescription *sources,
+               bool hasSources,
                vx::ui::ImageCache *images,
+               CatalogLoader *loader = nullptr,
                QWidget *parent = nullptr);
 
     vx::ui::CardListModel *model() const { return m_model; }
@@ -93,15 +98,19 @@ signals:
     void priorityCardsChanged(const QStringList &cardIds);
     // Menu Arquivo > Biblioteca: o usuário escolheu outra biblioteca
     void libraryRequested(const QString &libraryId);
+    // Menu Arquivo > Progresso da atualização: mostra a janela do atualizador
+    void updaterProgressRequested();
 
 private:
     void createMenuBar();
     void schedulePriorityCards();
     void emitPriorityCards();
-    void rebuildSetTree();
+    void applyCatalog(const QList<vx::domain::CatalogEntry> &entries, const QList<vx::domain::CardSet> &sets,
+                      const vx::ui::CatalogIndex &index);
+    void rebuildSetTree(const QList<vx::domain::CardSet> &sets);
     void selectSet(QTreeWidgetItem *item);
     void applySetIcon(QTreeWidgetItem *item);
-    void refreshSetIcons(const QString &symbolUrl);
+    void refreshSetIcons(const QStringList &symbolUrls);
     void applySetFilter(const QString &setId);
     void updateCount();
     void updateNavigation();
@@ -123,6 +132,7 @@ private:
     void saveQuantity(const QString &cardId, int variant, int quantity);
 
     vx::foundation::LibraryInfo m_library;
+    CatalogLoader *m_loader = nullptr; // leitura do catálogo fora da thread da janela
     bool m_hasSources = false; // o jogo já tem fontes de dados
     QAction *m_sourcesAction = nullptr;
     vx::storage::CatalogRepository *m_repository;
@@ -149,4 +159,6 @@ private:
     QListView *m_view;
     QLabel *m_countLabel;
     QTimer *m_priorityTimer;
+    // Coleções do último menu lateral montado: igual, o menu não é refeito
+    QStringList m_setTreeSignature;
 };

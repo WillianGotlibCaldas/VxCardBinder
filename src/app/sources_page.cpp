@@ -16,9 +16,14 @@ enum Column { PriorityColumn, SourceColumn, ProvidesColumn, LicenseColumn, Count
 
 } // namespace
 
-SourcesPage::SourcesPage(const SourcesDescription *description, QWidget *parent)
+SourcesSnapshot SourcesSnapshot::from(const SourcesDescription &description)
+{
+    return {description.notice(), description.rows(), description.pending()};
+}
+
+SourcesPage::SourcesPage(bool hasSources, QWidget *parent)
     : QWidget(parent)
-    , m_description(description)
+    , m_hasSources(hasSources)
     , m_table(new QTableWidget(this))
     , m_updateButton(new QPushButton(tr("Atualizar"), this))
     , m_pending(new QLabel(this))
@@ -77,8 +82,13 @@ SourcesPage::SourcesPage(const SourcesDescription *description, QWidget *parent)
     layout->addWidget(m_table, 1);
     layout->addWidget(m_pending);
     layout->addWidget(m_notice);
+}
 
-    refresh();
+void SourcesPage::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    if (m_stale)
+        refresh();
 }
 
 QString SourcesPage::formatFetchDate(const QString &utc)
@@ -97,10 +107,22 @@ QString SourcesPage::formatNumber(int value)
 
 void SourcesPage::refresh()
 {
-    if (!m_description)
+    if (!m_hasSources)
         return;
-    m_notice->setText(m_description->notice());
-    const QList<SourceRow> rows = m_description->rows();
+    // Contar é caro: só para a página visível
+    m_stale = !isVisible();
+    if (m_stale)
+        return;
+    if (!m_updating)
+        m_pending->setText(tr("Contando cartas e imagens..."));
+    emit snapshotRequested();
+}
+
+void SourcesPage::showSnapshot(const SourcesSnapshot &snapshot)
+{
+    m_notice->setText(snapshot.notice);
+    m_lastPending = snapshot.pending;
+    const QList<SourceRow> &rows = snapshot.rows;
 
     m_table->clearContents();
     m_table->setRowCount(int(rows.size()));
@@ -141,9 +163,9 @@ void SourcesPage::setUpdating(bool updating)
 
 void SourcesPage::updatePending()
 {
-    if (m_updating || !m_description)
+    if (m_updating || !m_hasSources)
         return;
-    const QStringList lines = m_description->pending();
+    const QStringList &lines = m_lastPending;
     m_pending->setText(lines.isEmpty()
                            ? tr("Nada faltando: catálogo, detalhes e imagens completos.")
                            : tr("Faltando:\n") + lines.join(u'\n'));

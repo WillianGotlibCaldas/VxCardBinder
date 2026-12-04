@@ -53,6 +53,12 @@ public:
     // `created`: deck novo; o nome fica selecionado para digitar
     void openDeck(qint64 deckId, bool created);
 
+    // Tipos das cartas (categoria, estágio, legalidade...), lidos do JSON de
+    // todas as cartas pela thread de leitura (CatalogLoader). Depois da
+    // primeira chamada, abrir um deck não lê mais a base na thread da janela
+    // (segundos em Magic). Sem chamada (testes), openDeck lê na hora.
+    void setCardTypes(const vx::domain::DeckCardTypes &types);
+
     bool hasUnsavedChanges() const { return m_dirty; }
     // Grava nome e cartas; false se der erro (as alterações continuam pendentes)
     bool save();
@@ -104,6 +110,9 @@ private:
     vx::ui::DeckCardProxy *m_collectionProxy;
     qint64 m_deckId = 0;
     bool m_dirty = false; // nome ou cartas mudaram e ainda não foram salvos
+    // Tipos vindos da thread de leitura (setCardTypes)
+    vx::domain::DeckCardTypes m_cardTypes;
+    bool m_cardTypesFromLoader = false;
     QString m_savedName;
     std::function<LeaveChoice()> m_leavePrompt;
 

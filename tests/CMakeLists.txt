@@ -35,17 +35,23 @@ set_tests_properties(tst_deck_pages PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offs
 # Bibliotecas por jogo: troca pelo menu Arquivo, com a janela inteira do app
 vx_add_test(tst_library_switch app/tst_library_switch.cpp
     ${PROJECT_SOURCE_DIR}/src/app/library_session.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/pokemon_services.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/magic_services.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/updater_client.cpp
     ${PROJECT_SOURCE_DIR}/src/app/main_window.cpp
     ${PROJECT_SOURCE_DIR}/src/app/main_menu.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/sources_page.cpp
     ${PROJECT_SOURCE_DIR}/src/app/deck_list_page.cpp
     ${PROJECT_SOURCE_DIR}/src/app/deck_editor_page.cpp)
-target_include_directories(tst_library_switch PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
-target_link_libraries(tst_library_switch PRIVATE
-    vx_foundation vx_storage vx_catalog_sources vx_services vx_ui Qt6::Widgets Qt6::Network)
-set_tests_properties(tst_library_switch PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+target_link_libraries(tst_library_switch PRIVATE vx_app_core)
+# Sem abrir o atualizador de verdade (baixaria da internet)
+set_tests_properties(tst_library_switch PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;VX_NO_UPDATER=1")
+
+# Atualizador em processo separado: canal local, progresso pelo texto de status
+vx_add_test(tst_updater app/tst_updater.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/updater_client.cpp
+    ${PROJECT_SOURCE_DIR}/src/updater/updater_service.cpp
+    ${PROJECT_SOURCE_DIR}/src/updater/progress_window.cpp)
+target_include_directories(tst_updater PRIVATE ${PROJECT_SOURCE_DIR}/src/updater)
+target_link_libraries(tst_updater PRIVATE vx_app_core)
+set_tests_properties(tst_updater PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 vx_add_test(tst_tcgdex_parser catalog_sources/tst_tcgdex_parser.cpp)
 target_link_libraries(tst_tcgdex_parser PRIVATE vx_catalog_sources)
@@ -75,3 +81,8 @@ set_tests_properties(tst_magic_rarity PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=of
 vx_add_test(tst_card_row_delegate ui/tst_card_row_delegate.cpp)
 target_link_libraries(tst_card_row_delegate PRIVATE vx_ui)
 set_tests_properties(tst_card_row_delegate PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Threads da janela: leitura do catálogo e das fontes fora da janela, imagens por sinal
+vx_add_test(tst_window_threads app/tst_window_threads.cpp)
+target_link_libraries(tst_window_threads PRIVATE vx_app_core)
+set_tests_properties(tst_window_threads PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
