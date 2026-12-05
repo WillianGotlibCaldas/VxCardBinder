@@ -65,7 +65,7 @@ private slots:
         QVERIFY(switcher.switchTo(QStringLiteral("magic")));
         QCOMPARE(switcher.current()->info().id, QStringLiteral("magic"));
         QVERIFY(switcher.current()->window()->windowTitle().contains(QStringLiteral("Magic")));
-        QVERIFY(QFileInfo::exists(vx::foundation::databaseFilePath(QStringLiteral("magic"))));
+        QVERIFY(QFileInfo::exists(vx::foundation::userDatabasePath(QStringLiteral("magic"))));
         // Editor de deck com os formatos e as cores de Magic
         auto *formats = switcher.current()->window()->findChild<QComboBox *>(QStringLiteral("deckFormat"));
         QVERIFY(formats);
@@ -78,7 +78,7 @@ private slots:
         QVERIFY(formats);
         QCOMPARE(formats->count(), 3);
         QCOMPARE(switcher.current()->info().id, QStringLiteral("pokemon"));
-        QVERIFY(QFileInfo::exists(vx::foundation::databaseFilePath(QStringLiteral("pokemon"))));
+        QVERIFY(QFileInfo::exists(vx::foundation::userDatabasePath(QStringLiteral("pokemon"))));
         QCOMPARE(LibrarySwitcher::savedLibraryId(), QStringLiteral("pokemon"));
 
         // Reabrir uma biblioteca já usada (mesma conexão com o banco)
@@ -135,7 +135,7 @@ private slots:
         auto *stats = home.findChild<QLabel *>(QStringLiteral("gameStats_magic"));
         QVERIFY(stats);
         QCOMPARE(stats->text(), QStringLiteral("Ainda não aberta"));
-        QVERIFY(!QFileInfo::exists(vx::foundation::databaseFilePath(QStringLiteral("magic"))));
+        QVERIFY(!QFileInfo::exists(vx::foundation::userDatabasePath(QStringLiteral("magic"))));
     }
 
     void homeShowsDecksAndCollection()
@@ -147,7 +147,7 @@ private slots:
         }
         {
             QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), QStringLiteral("seed"));
-            db.setDatabaseName(vx::foundation::databaseFilePath(QStringLiteral("pokemon")));
+            db.setDatabaseName(vx::foundation::userDatabasePath(QStringLiteral("pokemon")));
             QVERIFY(db.open());
             QSqlQuery query(db);
             QVERIFY(query.exec(QStringLiteral("INSERT INTO decks (name) VALUES ('Teste')")));
@@ -158,7 +158,7 @@ private slots:
         QSqlDatabase::removeDatabase(QStringLiteral("seed"));
 
         const vx::storage::LibraryStats stats =
-            vx::storage::readLibraryStats(vx::foundation::databaseFilePath(QStringLiteral("pokemon")));
+            vx::storage::readLibraryStats(vx::foundation::userDatabasePath(QStringLiteral("pokemon")));
         QVERIFY(stats.exists);
         QCOMPARE(stats.decks, 1);
         QCOMPARE(stats.ownedCopies, 3);

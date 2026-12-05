@@ -1,7 +1,9 @@
 @echo off
 rem Gera o instalador do VxCardBinder para Windows (Inno Setup).
-rem Uso: ci\win\create_installer.cmd [numero_do_build]
-rem  1. Compila o preset "release" (CMake + Ninja, MSVC): programa e atualizador
+rem Uso: ci\win\create_installer.cmd [numero_do_build] [semente]
+rem  1. Compila o preset "release" (CMake + Ninja, MSVC): programa, atualizador
+rem     e VxSeedBuilder; gera a semente (catálogo + imagens) se faltar ou se
+rem     pedida com "semente"
 rem  2. Refaz installer_contents\app: os dois .exe + windeployqt (DLLs e
 rem     plugins do Qt), README e LICENSE
 rem  3. Junta a LICENSE e o Visual C++ Redistributable ao lado do .iss
@@ -52,8 +54,22 @@ if not defined VCToolsRedistDir (
 rem --- Build release ---
 pushd "%SRC_DIR%"
 cmake --preset release || (popd & exit /b 1)
-cmake --build --preset release --target VxCardBinder VxCardBinderUpdater || (popd & exit /b 1)
+cmake --build --preset release --target VxCardBinder VxCardBinderUpdater VxSeedBuilder || (popd & exit /b 1)
 popd
+
+rem --- Semente: catálogo e pacote de imagens de cada jogo (installer_contents\seed) ---
+rem Gerada a partir da biblioteca deste computador; as imagens que faltam são
+rem baixadas (a primeira vez leva horas; depois só o que é novo). Refeita só
+rem quando falta ou com o argumento "semente".
+set "SEED=%STAGE%\seed"
+set "SEED_REBUILD="
+if /i "%~2"=="semente" set "SEED_REBUILD=1"
+if not exist "%SEED%\pokemon\catalog.db" set "SEED_REBUILD=1"
+if not exist "%SEED%\magic\catalog.db" set "SEED_REBUILD=1"
+if defined SEED_REBUILD (
+    set "PATH=%QT_DIR%\bin;%PATH%"
+    "%BIN_DIR%\VxSeedBuilder.exe" "%SEED%" || exit /b 1
+)
 
 rem --- Pasta app\ refeita do zero (só ela; o resto de installer_contents fica) ---
 if exist "%APP%" rmdir /s /q "%APP%"

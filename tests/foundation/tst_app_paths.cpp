@@ -47,8 +47,8 @@ private slots:
 
     void libraryPathsAreSeparatedByGame()
     {
-        const QString pokemonDb = databaseFilePath(QStringLiteral("pokemon"));
-        const QString magicDb = databaseFilePath(QStringLiteral("magic"));
+        const QString pokemonDb = legacyDatabasePath(QStringLiteral("pokemon"));
+        const QString magicDb = legacyDatabasePath(QStringLiteral("magic"));
         QVERIFY(pokemonDb != magicDb);
         QVERIFY(pokemonDb.endsWith(QStringLiteral("/VxCardBinder/pokemon/collection.db")));
         QVERIFY(magicDb.endsWith(QStringLiteral("/VxCardBinder/magic/collection.db")));
@@ -66,8 +66,8 @@ private slots:
         QString error;
         QVERIFY2(migrateLegacyLayout(QStringLiteral("pokemon"), &error), qPrintable(error));
 
-        QCOMPARE(readFile(databaseFilePath(QStringLiteral("pokemon"))), QByteArray("db"));
-        QCOMPARE(readFile(databaseFilePath(QStringLiteral("pokemon")) + QStringLiteral("-wal")), QByteArray("wal"));
+        QCOMPARE(readFile(legacyDatabasePath(QStringLiteral("pokemon"))), QByteArray("db"));
+        QCOMPARE(readFile(legacyDatabasePath(QStringLiteral("pokemon")) + QStringLiteral("-wal")), QByteArray("wal"));
         QCOMPARE(readFile(imageLibraryDir(QStringLiteral("pokemon")) + QStringLiteral("/tcgdex/a.webp")),
                  QByteArray("img"));
         QCOMPARE(readFile(libraryCacheDir(QStringLiteral("pokemon")) + QStringLiteral("/downloads/pocketdb/dist.zip")),
@@ -83,7 +83,7 @@ private slots:
         QVERIFY(writeFile(userDataDir() + QStringLiteral("/pokemon/collection.db"), "new"));
 
         QVERIFY(migrateLegacyLayout(QStringLiteral("pokemon")));
-        QCOMPARE(readFile(databaseFilePath(QStringLiteral("pokemon"))), QByteArray("new"));
+        QCOMPARE(readFile(legacyDatabasePath(QStringLiteral("pokemon"))), QByteArray("new"));
         QCOMPARE(readFile(userDataDir() + QStringLiteral("/collection.db")), QByteArray("old"));
     }
 

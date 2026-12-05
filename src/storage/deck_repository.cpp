@@ -1,6 +1,7 @@
 #include "storage/deck_repository.h"
 
 #include "domain/catalog.h"
+#include "storage/source_data.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -12,6 +13,35 @@
 namespace vx::storage {
 
 namespace {
+
+// Valor em `path` ("legal.standard": um ponto por nível) do objeto
+QJsonValue valueAt(const QJsonObject &object, const QString &path)
+{
+    const QStringList keys = path.split(u'.');
+    QJsonValue value = object;
+    for (const QString &key : keys) {
+        if (!value.isObject())
+            return {};
+        value = value.toObject().value(key);
+    }
+    return value;
+}
+
+// Campos do JSON de origem (comprimido em source_data), na ordem de `paths`;
+// campo ausente fica Undefined. JSON ausente ou inválido: lista vazia.
+QJsonArray sourceFields(const QVariant &stored, const QStringList &paths)
+{
+    const QString json = unpackSourceJson(stored);
+    if (json.isEmpty())
+        return {};
+    const QJsonDocument document = QJsonDocument::fromJson(json.toUtf8());
+    if (!document.isObject())
+        return {};
+    QJsonArray fields;
+    for (const QString &path : paths)
+        fields.append(valueAt(document.object(), path));
+    return fields;
+}
 
 // "sv01-001#2" -> ("sv01-001", 2)
 bool splitOwnedKey(const QString &key, QString *cardId, int *variant)
@@ -312,16 +342,18 @@ domain::DeckCardTypes DeckRepository::loadMagicCardTypes() const
     // [type_line, colors, legalities, oracle_text, card_faces, cmc, produced_mana]
     // do JSON da Scryfall. Linhas sem type_line (MTGJSON) são completadas pelos
     // outros idiomas.
-    if (!query.exec(QStringLiteral(
-            "SELECT id, json_extract(source_json, '$.type_line', '$.colors', '$.legalities',"
-            "                                     '$.oracle_text', '$.card_faces', '$.cmc',"
-            "                                     '$.produced_mana')"
-            " FROM cards WHERE json_valid(source_json) AND json_extract(source_json, '$.type_line') IS NOT NULL"))) {
+    if (!query.exec(QStringLiteral("SELECT id, source_data FROM cards WHERE source_data IS NOT NULL"))) {
         m_lastError = query.lastError().text();
         return types;
     }
+    const QStringList paths = {QStringLiteral("type_line"),   QStringLiteral("colors"),
+                               QStringLiteral("legalities"),  QStringLiteral("oracle_text"),
+                               QStringLiteral("card_faces"),  QStringLiteral("cmc"),
+                               QStringLiteral("produced_mana")};
     while (query.next()) {
-        const QJsonArray extra = QJsonDocument::fromJson(query.value(1).toString().toUtf8()).array();
+        const QJsonArray extra = sourceFields(query.value(1), paths);
+        if (!extra.at(0).isString())
+            continue;
         domain::MagicCardFields fields;
         fields.typeLine = extra.at(0).toString();
         QJsonArray colors = extra.at(1).toArray();
@@ -366,20 +398,20 @@ domain::DeckCardTypes DeckRepository::loadCardTypes() const
     domain::DeckCardTypes types;
     QSqlQuery query(m_db);
     query.setForwardOnly(true);
-    // Um só json_extract com vários caminhos devolve um array JSON:
+    // Campos do JSON de origem, nesta ordem:
     // [stage, trainerType, energyType, legal.standard, legal.expanded, types,
     //  evolveFrom, attacks, effect, abilities]
     if (!query.exec(QStringLiteral(
-            "SELECT id, category, rarity,"
-            "       CASE WHEN json_valid(source_json)"
-            "            THEN json_extract(source_json, '$.stage', '$.trainerType', '$.energyType',"
-            "                              '$.legal.standard', '$.legal.expanded', '$.types',"
-            "                              '$.evolveFrom', '$.attacks', '$.effect', '$.abilities') END,"
-            "       name"
+            "SELECT id, category, rarity, source_data, name"
             " FROM cards WHERE category IS NOT NULL AND category <> ''"))) {
         m_lastError = query.lastError().text();
         return types;
     }
+    const QStringList paths = {QStringLiteral("stage"),          QStringLiteral("trainerType"),
+                               QStringLiteral("energyType"),     QStringLiteral("legal.standard"),
+                               QStringLiteral("legal.expanded"), QStringLiteral("types"),
+                               QStringLiteral("evolveFrom"),     QStringLiteral("attacks"),
+                               QStringLiteral("effect"),         QStringLiteral("abilities")};
     auto legal = [](const QJsonValue &value) {
         if (value.isBool())
             return value.toBool() ? 1 : 0;
@@ -391,7 +423,7 @@ domain::DeckCardTypes DeckRepository::loadCardTypes() const
         domain::DeckCardFields fields;
         fields.category = query.value(1).toString();
         fields.rarity = query.value(2).toString();
-        const QJsonArray extra = QJsonDocument::fromJson(query.value(3).toString().toUtf8()).array();
+        const QJsonArray extra = sourceFields(query.value(3), paths);
         fields.stage = extra.at(0).toString();
         fields.trainerType = extra.at(1).toString();
         fields.energyType = extra.at(2).toString();

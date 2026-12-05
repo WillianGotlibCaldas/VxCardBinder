@@ -74,7 +74,7 @@ private slots:
         QCoreApplication::setOrganizationName(QStringLiteral("VxCardBinderTests"));
         QCoreApplication::setApplicationName(QStringLiteral("tst_deck_pages"));
         QString error;
-        QVERIFY2(m_db.open(QStringLiteral(":memory:"), &error), qPrintable(error));
+        QVERIFY2(m_db.openInMemory(&error), qPrintable(error));
         QVERIFY(m_library.isValid());
 
         m_catalog = std::make_unique<storage::CatalogRepository>(m_db.connection());
@@ -90,7 +90,7 @@ private slots:
         for (const FakeCard &fake : kCards) {
             QSqlQuery query(m_db.connection());
             query.prepare(QStringLiteral(
-                "INSERT INTO cards (language, id, set_id, local_id, name, category, rarity, source_json)"
+                "INSERT INTO cards (language, id, set_id, local_id, name, category, rarity, source_data)"
                 " VALUES ('pt', ?, 'sv1', ?, ?, ?, ?, ?)"));
             const QString id = QString::fromUtf8(fake.id);
             query.addBindValue(id);

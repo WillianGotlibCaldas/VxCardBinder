@@ -42,6 +42,8 @@ public:
     // Decodifica um arquivo da biblioteca (WebP, PNG, SVG). Pode ser chamada
     // de qualquer thread; arquivo vazio ou inválido devolve imagem nula.
     static QImage decodeFile(const QString &file);
+    // O mesmo para os bytes de uma imagem do pacote do instalador.
+    static QImage decodeBytes(const QByteArray &bytes);
 
 public slots:
     // Modo assíncrono: resposta a imageRequested. Imagem nula = indisponível.

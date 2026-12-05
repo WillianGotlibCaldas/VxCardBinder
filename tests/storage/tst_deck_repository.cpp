@@ -22,7 +22,7 @@ private slots:
     void init()
     {
         QString error;
-        QVERIFY2(m_db.open(QStringLiteral(":memory:"), &error), qPrintable(error));
+        QVERIFY2(m_db.openInMemory(&error), qPrintable(error));
     }
 
     void cleanup() { m_db.close(); }
@@ -469,7 +469,7 @@ private slots:
                              const QString &rarity, const QString &json) {
             QSqlQuery query(m_db.connection());
             query.prepare(QStringLiteral(
-                "INSERT INTO cards (language, id, set_id, local_id, name, category, rarity, source_json)"
+                "INSERT INTO cards (language, id, set_id, local_id, name, category, rarity, source_data)"
                 " VALUES (?, ?, 'sv1', '1', 'x', ?, ?, ?)"));
             query.addBindValue(language);
             query.addBindValue(id);
@@ -499,7 +499,7 @@ private slots:
             // Energia básica: tipo pelo nome da carta
             QSqlQuery query(m_db.connection());
             QVERIFY(query.exec(QStringLiteral(
-                "INSERT INTO cards (language, id, set_id, local_id, name, category, source_json)"
+                "INSERT INTO cards (language, id, set_id, local_id, name, category, source_data)"
                 " VALUES ('pt', 'sv1-8', 'sv1', '8', 'Energia de Água', 'Energia', '{\"energyType\":\"Normal\"}')")));
         }
 

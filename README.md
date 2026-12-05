@@ -66,7 +66,15 @@ O instalador está em português e inglês, cria atalho no Menu Iniciar (e,
 se escolhido, na Área de Trabalho) e atualiza uma versão anterior sem apagar
 a coleção, os decks ou as imagens do usuário.
 
-Os dados ficam em `%APPDATA%\VxCardBinder` e `%LOCALAPPDATA%\VxCardBinder`.
+O catálogo e as imagens das cartas de cada jogo já vêm no instalador. O
+programa abre pronto para usar, sem baixar a biblioteca inteira. A
+atualização busca só o que saiu depois.
+
+Os dados ficam em duas pastas:
+
+- `%APPDATA%\VxCardBinder\<jogo>\user.db`: coleção e decks.
+- `%LOCALAPPDATA%\VxCardBinder\<jogo>\`: catálogo (`catalog.db`) e imagens
+  baixadas depois da instalação.
 
 ## Tecnologia
 
@@ -89,13 +97,24 @@ Os presets de build estão em [CMakePresets.json](CMakePresets.json).
 Requer também o [Inno Setup 6](https://jrsoftware.org/isdl.php).
 
 ```bat
-ci\win\create_installer.cmd [numero_do_build]
+ci\win\create_installer.cmd [numero_do_build] [semente]
 ```
 
 O script compila o preset `release`, junta o Qt com o `windeployqt`, inclui o
 Visual C++ Redistributable e gera
 `ci\win\Output\VxCardBinder-v<versão>.<build>-win64.exe`.
 A versão vem do arquivo [VERSION](VERSION).
+
+A semente de cada jogo (`ci\win\installer_contents\seed\<jogo>\catalog.db` e
+`images.pack`) é gerada pelo `VxSeedBuilder` a partir da biblioteca do
+computador que monta o instalador. A ferramenta baixa as imagens que faltam e
+as converte para WebP. Ela roda quando a semente falta ou com o argumento
+`semente`. A primeira vez leva horas, e as seguintes só baixam o que é novo.
+Para rodar só a ferramenta:
+
+```bat
+build\release\bin\VxSeedBuilder.exe ci\win\installer_contents\seed [jogo...] [--paralelo N] [--sem-download]
+```
 
 O ícone (`src/app/VxCardBinder.ico`) é gerado por `ci\win\gerar_icone.ps1`.
 
