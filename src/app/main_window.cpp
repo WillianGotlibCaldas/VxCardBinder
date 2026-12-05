@@ -77,6 +77,7 @@ MainWindow::MainWindow(const vx::foundation::LibraryInfo &library,
     , m_view(new QListView(this))
     , m_countLabel(new QLabel(this))
     , m_priorityTimer(new QTimer(this))
+    , m_countTimer(new QTimer(this))
 {
     setWindowTitle(QStringLiteral("VxCardBinder — %1").arg(m_library.name));
     resize(1280, 800);
@@ -165,9 +166,16 @@ MainWindow::MainWindow(const vx::foundation::LibraryInfo &library,
     connect(images, &vx::ui::ImageCache::imageReady, m_model, &vx::ui::CardListModel::notifyImageReady);
 
     // Linhas entram e saem quando as variantes chegam: atualiza o contador
-    connect(m_proxy, &QAbstractItemModel::rowsInserted, this, &MainWindow::updateCount);
-    connect(m_proxy, &QAbstractItemModel::rowsRemoved, this, &MainWindow::updateCount);
-    connect(m_proxy, &QAbstractItemModel::modelReset, this, &MainWindow::updateCount);
+    // Agrupado: uma rodada de filtro pode emitir muitos sinais seguidos e a
+    // contagem percorre todas as linhas; conta uma vez só no fim da rodada
+    m_countTimer->setSingleShot(true);
+    m_countTimer->setInterval(0);
+    connect(m_countTimer, &QTimer::timeout, this, &MainWindow::updateCount);
+    auto scheduleCount = [this] { m_countTimer->start(); };
+    connect(m_proxy, &QAbstractItemModel::rowsInserted, this, scheduleCount);
+    connect(m_proxy, &QAbstractItemModel::rowsRemoved, this, scheduleCount);
+    connect(m_proxy, &QAbstractItemModel::modelReset, this, scheduleCount);
+    connect(m_proxy, &QAbstractItemModel::layoutChanged, this, scheduleCount);
 
     // Cartas da coleção aberta: avisa uma vez, depois que a troca assenta (regra R3)
     m_priorityTimer->setSingleShot(true);
