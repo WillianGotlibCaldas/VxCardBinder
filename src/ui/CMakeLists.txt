@@ -46,6 +46,17 @@ qt_add_resources(vx_ui "vx_ui_games"
     FILES
         games/pokemon/logo.png
         games/magic/logo.png
+        games/pokemon/types/planta.png
+        games/pokemon/types/fogo.png
+        games/pokemon/types/agua.png
+        games/pokemon/types/eletrico.png
+        games/pokemon/types/psiquico.png
+        games/pokemon/types/lutador.png
+        games/pokemon/types/sombrio.png
+        games/pokemon/types/metal.png
+        games/pokemon/types/fada.png
+        games/pokemon/types/dragao.png
+        games/pokemon/types/incolor.png
         branding/app_logo.png
         branding/app_icon.png
 )

@@ -3,6 +3,7 @@
 #include "game_services.h"
 
 #include "foundation/app_paths.h"
+#include "library_database.h"
 #include "storage/catalog_repository.h"
 #include "storage/database.h"
 #include "storage/deck_repository.h"
@@ -108,7 +109,7 @@ void CatalogLoader::run()
     // Conexão criada, usada e fechada nesta thread
     vx::storage::Database database(QStringLiteral("vx_%1_reader").arg(m_info.id));
     QString error;
-    if (!database.open(vx::foundation::databaseFilePath(m_info.id), &error)) {
+    if (!openLibraryDatabase(database, m_info.id, &error)) {
         emit failed(tr("Não foi possível ler o catálogo: %1").arg(error));
         return;
     }

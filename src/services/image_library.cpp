@@ -1,6 +1,7 @@
 #include "services/image_library.h"
 
 #include "storage/catalog_repository.h"
+#include "storage/image_pack.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -106,8 +107,22 @@ ImageLibrary::ImageLibrary(QNetworkAccessManager *network,
         m_records.insert(recordKey(record.sourceUrl, record.quality), record);
 
     m_pauseTimer.setSingleShot(true);
-    m_pauseTimer.setInterval(kBackgroundPauseMs);
+    m_maxParallelBackground = kMaxParallelBackground;
+    m_backgroundPauseMs = kBackgroundPauseMs;
+    m_pauseTimer.setInterval(m_backgroundPauseMs);
     connect(&m_pauseTimer, &QTimer::timeout, this, &ImageLibrary::pump);
+}
+
+QByteArray ImageLibrary::packedImage(const QString &baseUrl, const QString &quality) const
+{
+    return m_pack ? m_pack->read(baseUrl, quality) : QByteArray();
+}
+
+void ImageLibrary::setBackgroundPace(int parallel, int pauseMs)
+{
+    m_maxParallelBackground = qMax(1, parallel);
+    m_backgroundPauseMs = qMax(0, pauseMs);
+    m_pauseTimer.setInterval(m_backgroundPauseMs);
 }
 
 QString ImageLibrary::recordKey(const QString &baseUrl, const QString &quality)
@@ -290,6 +305,11 @@ QString ImageLibrary::fileFor(const QString &baseUrl, const QString &quality, St
         setState(State::Unavailable);
         return {};
     }
+    if (m_pack && m_pack->contains(baseUrl, quality)) {
+        // No pacote do instalador: quem exibe lê com packedImage
+        setState(State::Unavailable);
+        return {};
+    }
 
     enqueue(baseUrl, quality, true);
     setState(State::Loading);
@@ -327,7 +347,7 @@ void ImageLibrary::pump()
 
     if (!m_backgroundEnabled || !m_visible.isEmpty())
         return;
-    if (m_backgroundInFlight >= kMaxParallelBackground || m_pauseTimer.isActive())
+    if (m_backgroundInFlight >= m_maxParallelBackground || m_pauseTimer.isActive())
         return;
     if (m_background.isEmpty())
         refillBackground();
@@ -335,7 +355,7 @@ void ImageLibrary::pump()
         return;
 
     start(m_background.takeFirst(), true);
-    m_pauseTimer.start(kBackgroundPauseMs); // intervalo explícito: a espera por 429/503 muda o do timer
+    m_pauseTimer.start(m_backgroundPauseMs); // intervalo explícito: a espera por 429/503 muda o do timer
 }
 
 void ImageLibrary::start(const Request &request, bool background)
@@ -455,6 +475,8 @@ void ImageLibrary::refillBackground()
         const auto it = m_records.constFind(key);
         if (m_pending.contains(key) || (it != m_records.cend() && it->status == kStatusOk) || isKnownUnavailable(key))
             return;
+        if (m_pack && m_pack->contains(baseUrl, quality))
+            return; // já veio no instalador
         // Arquivo já presente sem registro: registra sem baixar
         storage::ImageRecord record = makeRecord(baseUrl, quality);
         const QFileInfo existing(m_libraryDir + u'/' + record.filePath);

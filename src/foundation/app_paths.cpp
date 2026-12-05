@@ -1,5 +1,6 @@
 #include "foundation/app_paths.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QStandardPaths>
@@ -71,9 +72,37 @@ QString libraryCacheDir(const QString &libraryId)
     return ensureDir(cacheDir() + u'/' + libraryId);
 }
 
-QString databaseFilePath(const QString &libraryId)
+QString userDatabasePath(const QString &libraryId)
+{
+    return libraryDataDir(libraryId) + QStringLiteral("/user.db");
+}
+
+QString catalogDatabasePath(const QString &libraryId)
+{
+    return libraryCacheDir(libraryId) + QStringLiteral("/catalog.db");
+}
+
+QString legacyDatabasePath(const QString &libraryId)
 {
     return libraryDataDir(libraryId) + u'/' + kDatabaseName;
+}
+
+QString seedDir(const QString &libraryId)
+{
+    QString base = qEnvironmentVariable("VXCARDBINDER_SEED_DIR");
+    if (base.isEmpty())
+        base = QCoreApplication::applicationDirPath() + QStringLiteral("/seed");
+    return QDir::cleanPath(base + u'/' + libraryId);
+}
+
+QString seedCatalogPath(const QString &libraryId)
+{
+    return seedDir(libraryId) + QStringLiteral("/catalog.db");
+}
+
+QString seedImagePackPath(const QString &libraryId)
+{
+    return seedDir(libraryId) + QStringLiteral("/images.pack");
 }
 
 QString imageLibraryDir(const QString &libraryId)

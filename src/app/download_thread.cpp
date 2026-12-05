@@ -4,9 +4,11 @@
 #include "game_services.h"
 
 #include "foundation/app_paths.h"
+#include "library_database.h"
 #include "services/image_library.h"
 #include "storage/catalog_repository.h"
 #include "storage/database.h"
+#include "storage/image_pack.h"
 #include "storage/image_repository.h"
 
 #include <QNetworkAccessManager>
@@ -66,7 +68,8 @@ void DownloadThread::run()
     // declaração é a de criação; a destruição é a inversa.
     vx::storage::Database database(QStringLiteral("vx_%1_downloads").arg(m_info.id));
     QString error;
-    if (!database.open(vx::foundation::databaseFilePath(m_info.id), &error)) {
+    // O atualizador pode abrir antes da janela: prepara também (com trava)
+    if (!prepareLibrary(m_info.id, &error) || !openLibraryDatabase(database, m_info.id, &error)) {
         emit statusChanged(stages::catalog(), tr("Downloads parados: %1").arg(error));
         emit finished();
         return;
@@ -79,9 +82,13 @@ void DownloadThread::run()
         m_game->configureCatalog(&catalog);
         // Só o download em segundo plano (regra R3). As imagens que a janela
         // pede vêm da biblioteca de imagens da própria janela.
+        // Imagens que já vieram no instalador não são baixadas
+        vx::storage::ImagePack pack(QStringLiteral("vx_%1_downloads_pack").arg(m_info.id));
+        pack.open(vx::foundation::seedImagePackPath(m_info.id));
         vx::services::ImageLibrary imageLibrary(&network, &imageRecords, &catalog,
                                                 vx::foundation::imageLibraryDir(m_info.id),
                                                 QStringLiteral("en"));
+        imageLibrary.setImagePack(&pack);
 
         LibraryResources resources;
         resources.info = m_info;

@@ -104,12 +104,12 @@ private slots:
         qputenv("APPDATA", QFile::encodeName(m_root->filePath(QStringLiteral("roaming"))));
         qputenv("LOCALAPPDATA", QFile::encodeName(m_root->filePath(QStringLiteral("local"))));
         m_info = {QStringLiteral("teste"), QStringLiteral("Teste")};
-        const QString path = vx::foundation::databaseFilePath(m_info.id);
+        const QString path = vx::foundation::userDatabasePath(m_info.id);
         QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
         // Conexão da "janela" (e dos downloads): cria a base e grava o catálogo
         m_db = std::make_unique<vx::storage::Database>(QStringLiteral("tst_window"));
         QString error;
-        QVERIFY2(m_db->open(path, &error), qPrintable(error));
+        QVERIFY2(m_db->open(vx::foundation::catalogDatabasePath(m_info.id), path, &error), qPrintable(error));
         m_catalog = std::make_unique<vx::storage::CatalogRepository>(m_db->connection());
         m_game.configureCatalog(m_catalog.get());
         addSet(QStringLiteral("A1"), 2);

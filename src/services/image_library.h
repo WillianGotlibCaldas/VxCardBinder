@@ -12,6 +12,7 @@ class QNetworkAccessManager;
 
 namespace vx::storage {
 class CatalogRepository;
+class ImagePack;
 }
 
 namespace vx::services {
@@ -40,6 +41,21 @@ public:
     QString fileFor(const QString &baseUrl, const QString &quality, State *state = nullptr);
 
     QString libraryDir() const { return m_libraryDir; }
+
+    // Pacote de imagens do instalador (pode não haver). O que está nele nunca
+    // é baixado; quem exibe pede primeiro packedImage.
+    void setImagePack(const storage::ImagePack *pack) { m_pack = pack; }
+    // Bytes da imagem no pacote (WebP, PNG ou SVG); vazio se não estiver lá.
+    QByteArray packedImage(const QString &baseUrl, const QString &quality) const;
+
+    // Ritmo do download em segundo plano: downloads simultâneos e pausa entre
+    // eles (padrão: 2 e 300 ms, regra R3). A ferramenta da semente acelera.
+    void setBackgroundPace(int parallel, int pauseMs);
+    // Rodada de segundo plano montada, fila vazia e nada em andamento
+    bool backgroundDone() const
+    {
+        return m_backgroundLoaded && m_background.isEmpty() && m_visible.isEmpty() && m_inFlight == 0;
+    }
 
     // Copia a pasta de cache antiga (images/) para a biblioteca, uma vez.
     static bool adoptLegacyCache(const QString &legacyDir, const QString &libraryDir);
@@ -81,6 +97,9 @@ private:
     storage::CatalogRepository *m_catalog;
     QString m_libraryDir;
     QString m_fallbackLanguage;
+    const storage::ImagePack *m_pack = nullptr;
+    int m_maxParallelBackground = 2;
+    int m_backgroundPauseMs = 300;
 
     QHash<QString, storage::ImageRecord> m_records;
     QList<Request> m_visible;    // pilha: o pedido mais recente primeiro

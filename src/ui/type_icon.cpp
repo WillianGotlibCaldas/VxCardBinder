@@ -11,6 +11,7 @@
 #include <QtMath>
 
 #include <functional>
+#include <iterator>
 
 namespace vx::ui {
 
@@ -383,8 +384,27 @@ QString elementName(ElementType element)
     return tr(elementInfo(element).name);
 }
 
+// Pokémon: símbolos de tipo em PNG nos recursos (games/pokemon/types/),
+// na mesma ordem dos tipos em elementInfo. Vazio = desenho próprio.
+static QString pokemonTypeResource(ElementType element)
+{
+    static const char *const files[] = {"planta",  "fogo",  "agua", "eletrico", "psiquico", "lutador",
+                                        "sombrio", "metal", "fada", "dragao",   "incolor"};
+    const int index = int(element);
+    if (index < 0 || index >= int(std::size(files)))
+        return {};
+    return QStringLiteral(":/vx/games/pokemon/types/%1.png").arg(QLatin1String(files[index]));
+}
+
 QIcon elementIcon(ElementType element)
 {
+    const QPixmap symbol(pokemonTypeResource(element));
+    if (!symbol.isNull()) {
+        QIcon icon;
+        for (int size : {16, 22, 24, 32, 48, 64})
+            icon.addPixmap(symbol.scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        return icon;
+    }
     const ElementInfo &info = elementInfo(element);
     return makeIcon(true, info.color, info.darkGlyph ? QColor(0x33, 0x33, 0x33) : QColor(Qt::white), info.glyph);
 }
@@ -397,7 +417,8 @@ QString kindFilterName(Kind kind)
 QIcon kindFilterIcon(Kind kind)
 {
     const KindInfo info = kindInfo(kind);
-    return makeIcon(false, info.color, Qt::white, info.glyph);
+    // Glifo preto sobre a cor do grupo, como os ícones de tipo do Pokémon
+    return makeIcon(false, info.color, QColor(Qt::black), info.glyph);
 }
 
 QString magicSymbolUrl(ElementType element)
@@ -483,16 +504,21 @@ QIcon kindFilterIcon(Kind kind, ImageCache *images)
     const QPixmap symbol = images->setSymbol(url);
     if (symbol.isNull())
         return kindFilterIcon(kind);
-    // Glifo do tipo em branco sobre o quadrado na cor do grupo
-    QPixmap white(symbol.size());
-    white.fill(Qt::transparent);
+    // Glifo do tipo em preto sobre o quadrado num tom claro da cor do grupo,
+    // no mesmo estilo dos símbolos de mana usados nos filtros de cor
+    QPixmap black(symbol.size());
+    black.fill(Qt::transparent);
     {
-        QPainter p(&white);
+        QPainter p(&black);
         p.drawPixmap(0, 0, symbol);
         p.setCompositionMode(QPainter::CompositionMode_SourceIn);
-        p.fillRect(white.rect(), Qt::white);
+        p.fillRect(black.rect(), QColor(Qt::black));
     }
-    const QColor background = kindInfo(kind).color;
+    const QColor base = kindInfo(kind).color;
+    constexpr double tint = 0.55; // quanto do branco entra na mistura
+    const QColor background(qRound(base.red() + (255 - base.red()) * tint),
+                            qRound(base.green() + (255 - base.green()) * tint),
+                            qRound(base.blue() + (255 - base.blue()) * tint));
     QIcon icon;
     for (int size : {16, 22, 32, 48}) {
         QPixmap pixmap(size, size);
@@ -503,7 +529,7 @@ QIcon kindFilterIcon(Kind kind, ImageCache *images)
         p.setBrush(background);
         p.drawRoundedRect(QRectF(0, 0, size, size), size * 0.22, size * 0.22);
         const int inner = qRound(size * 0.72);
-        const QPixmap glyph = white.scaled(inner, inner, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        const QPixmap glyph = black.scaled(inner, inner, Qt::KeepAspectRatio, Qt::SmoothTransformation);
         p.drawPixmap((size - glyph.width()) / 2, (size - glyph.height()) / 2, glyph);
         p.end();
         icon.addPixmap(pixmap);

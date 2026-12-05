@@ -144,7 +144,7 @@ private slots:
     {
         storage::Database db(QStringLiteral("tst_magic_decks"));
         QString error;
-        QVERIFY2(db.open(QStringLiteral(":memory:"), &error), qPrintable(error));
+        QVERIFY2(db.openInMemory(&error), qPrintable(error));
         storage::CatalogRepository catalog(db.connection());
 
         domain::CardSet set;

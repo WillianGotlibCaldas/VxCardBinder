@@ -8,6 +8,7 @@
 #include "updater_client.h"
 
 #include "foundation/app_paths.h"
+#include "library_database.h"
 #include "services/image_library.h"
 #include "storage/catalog_repository.h"
 #include "storage/collection_repository.h"
@@ -71,7 +72,7 @@ LibrarySession::~LibrarySession() = default;
 std::unique_ptr<LibrarySession> LibrarySession::open(const vx::foundation::LibraryInfo &info, QString *error)
 {
     auto parts = std::make_unique<Parts>(info);
-    if (!parts->database.open(vx::foundation::databaseFilePath(info.id), error))
+    if (!prepareLibrary(info.id, error) || !openLibraryDatabase(parts->database, info.id, error))
         return nullptr;
 
     const QSqlDatabase db = parts->database.connection();

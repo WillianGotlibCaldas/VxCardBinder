@@ -13,15 +13,25 @@ add_library(vx_storage STATIC
     deck_repository.cpp
     library_stats.h
     library_stats.cpp
+    library_files.h
+    library_files.cpp
+    source_data.h
+    source_data.cpp
+    image_pack.h
+    image_pack.cpp
 )
 target_include_directories(vx_storage PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(vx_storage PUBLIC vx_domain Qt6::Core Qt6::Sql)
 vx_set_warnings(vx_storage)
 
-# Scripts SQL embutidos como recurso Qt
+# Scripts SQL embutidos como recurso Qt. catalog/ e user/: os dois arquivos
+# de cada biblioteca; os demais: collection.db antigo (até a versão 1.1.0),
+# usados só para separá-lo
 qt_add_resources(vx_storage "vx_storage_migrations"
     PREFIX "/vx/storage"
     FILES
+        migrations/catalog/001_catalogo.sql
+        migrations/user/001_usuario.sql
         migrations/001_inicial.sql
         migrations/002_idioma.sql
         migrations/003_indices_por_id.sql

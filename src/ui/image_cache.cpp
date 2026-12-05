@@ -23,9 +23,11 @@ int costInKb(const QPixmap &pixmap)
 // quando reduzido para ícone, sem depender do plugin de imagens do Qt
 constexpr int kSvgSize = 128;
 
-QImage renderSvg(const QString &file)
+// `source`: caminho do arquivo ou o próprio conteúdo SVG
+template <typename Source>
+QImage renderSvg(const Source &source)
 {
-    QSvgRenderer renderer(file);
+    QSvgRenderer renderer(source);
     if (!renderer.isValid())
         return {};
     QSizeF size = renderer.defaultSize();
@@ -81,6 +83,16 @@ QImage ImageCache::decodeFile(const QString &file)
     return QImage(file);
 }
 
+QImage ImageCache::decodeBytes(const QByteArray &bytes)
+{
+    if (bytes.isEmpty())
+        return {};
+    const QByteArray head = bytes.left(256).trimmed();
+    if (head.startsWith("<svg") || head.startsWith("<?xml") || head.startsWith("<!--"))
+        return renderSvg(bytes);
+    return QImage::fromData(bytes);
+}
+
 QPixmap ImageCache::pixmap(const QString &baseUrl, State *state)
 {
     return load(baseUrl, kGridQuality, state);
@@ -130,14 +142,22 @@ QPixmap ImageCache::load(const QString &baseUrl, const QString &quality, State *
         return {};
     }
 
-    services::ImageLibrary::State libraryState = services::ImageLibrary::State::Unavailable;
-    const QString file = m_library->fileFor(baseUrl, quality, &libraryState);
-    if (libraryState == services::ImageLibrary::State::Loading) {
-        setState(State::Loading);
-        return {};
+    // Pacote do instalador primeiro; depois a biblioteca (que baixa o que falta)
+    const QByteArray packed = m_library->packedImage(baseUrl, quality);
+    QImage image;
+    if (!packed.isEmpty()) {
+        image = decodeBytes(packed);
+    } else {
+        services::ImageLibrary::State libraryState = services::ImageLibrary::State::Unavailable;
+        const QString file = m_library->fileFor(baseUrl, quality, &libraryState);
+        if (libraryState == services::ImageLibrary::State::Loading) {
+            setState(State::Loading);
+            return {};
+        }
+        image = decodeFile(file);
     }
 
-    const QPixmap loaded = QPixmap::fromImage(decodeFile(file));
+    const QPixmap loaded = QPixmap::fromImage(image);
     if (loaded.isNull()) {
         setState(State::Unavailable);
         return {};

@@ -163,6 +163,7 @@ private:
     QListView *m_view;
     QLabel *m_countLabel;
     QTimer *m_priorityTimer;
+    QTimer *m_countTimer;
     // Coleções do último menu lateral montado: igual, o menu não é refeito
     QStringList m_setTreeSignature;
 };

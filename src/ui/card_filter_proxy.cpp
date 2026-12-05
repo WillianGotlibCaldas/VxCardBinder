@@ -83,9 +83,10 @@ void CardFilterProxy::setOwnership(Ownership ownership)
 {
     if (ownership == m_ownership)
         return;
-    beginFilterChange();
+    // Uma passada só, como em setSearchText: em "Todas" as cartas da coleção
+    // ficam espalhadas e a remoção incremental viraria milhares de sinais
     m_ownership = ownership;
-    endFilterChange(Direction::Rows);
+    invalidate();
 }
 
 void CardFilterProxy::setSearchText(const QString &text)
@@ -93,10 +94,13 @@ void CardFilterProxy::setSearchText(const QString &text)
     const QString trimmed = text.trimmed();
     if (trimmed == m_search)
         return;
-    beginFilterChange();
+    // Refaz o filtro numa passada só, com um único layoutChanged. O filtro
+    // incremental (endFilterChange) emite um rowsRemoved/rowsInserted por trecho
+    // contínuo de linhas: em "Todas" (150 mil linhas) as cartas que casam ficam
+    // espalhadas, e os milhares de sinais travavam a janela.
     m_search = trimmed;
     m_searchKey = domain::searchKey(trimmed);
-    endFilterChange(Direction::Rows);
+    invalidate();
 }
 
 bool CardFilterProxy::filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const

@@ -48,6 +48,7 @@ add_subdirectory(src/services)
 add_subdirectory(src/ui)
 add_subdirectory(src/app)
 add_subdirectory(src/updater)
+add_subdirectory(src/tools)
 
 enable_testing()
 add_subdirectory(tests)

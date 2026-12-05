@@ -6,6 +6,8 @@ qt_add_library(vx_app_core STATIC
     download_pipeline.h
     download_thread.h
     download_thread.cpp
+    library_database.h
+    library_database.cpp
     catalog_loader.h
     catalog_loader.cpp
     image_thread.h

@@ -1,10 +1,15 @@
 #include "catalog_sources/pocket_database_client.h"
 #include "services/image_library.h"
 #include "services/pocket_image_pack_service.h"
+#include "storage/catalog_repository.h"
+#include "storage/database.h"
+#include "storage/image_pack.h"
+#include "storage/image_repository.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QNetworkAccessManager>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -128,6 +133,53 @@ private slots:
         QVERIFY(!QFile::exists(legacy));
         // Segunda vez não faz nada
         QVERIFY(!ImageLibrary::adoptLegacyCache(legacy, library));
+    }
+
+    void installerPackIsNeverDownloaded()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString packPath = dir.filePath(QStringLiteral("images.pack"));
+        const QString cardUrl = QStringLiteral("https://assets.tcgdex.net/pt/sv/sv01/1");
+        {
+            vx::storage::ImagePackWriter writer(QStringLiteral("tst_lib_pack_writer"));
+            QVERIFY(writer.open(packPath));
+            QVERIFY(writer.add(cardUrl, QStringLiteral("low"), QByteArray("RIFF0000WEBPVP8 ")));
+            QVERIFY(writer.finish(QStringLiteral("2026-12-04T00:00:00Z")));
+        }
+
+        vx::storage::Database database(QStringLiteral("tst_lib_pack_db"));
+        QVERIFY(database.openInMemory());
+        vx::storage::CatalogRepository catalog(database.connection());
+        vx::storage::ImageRepository records(database.connection());
+        catalog.setLanguagePriority({QStringLiteral("pt")});
+        vx::domain::CardSet set;
+        set.language = QStringLiteral("pt");
+        set.id = QStringLiteral("sv01");
+        set.name = QStringLiteral("Escarlate e Violeta");
+        vx::domain::Card card;
+        card.language = set.language;
+        card.id = QStringLiteral("sv01-001");
+        card.setId = set.id;
+        card.localId = QStringLiteral("001");
+        card.name = QStringLiteral("Sprigatito");
+        card.imageUrl = cardUrl;
+        QVERIFY(catalog.saveSetCards(set, {card}));
+
+        vx::storage::ImagePack pack(QStringLiteral("tst_lib_pack_reader"));
+        QVERIFY(pack.open(packPath));
+        QNetworkAccessManager network;
+        ImageLibrary library(&network, &records, &catalog, dir.filePath(QStringLiteral("library")), {});
+        library.setImagePack(&pack);
+
+        QCOMPARE(library.packedImage(cardUrl, QStringLiteral("low")), QByteArray("RIFF0000WEBPVP8 "));
+        ImageLibrary::State state = ImageLibrary::State::Loading;
+        QVERIFY(library.fileFor(cardUrl, QStringLiteral("low"), &state).isEmpty());
+        QVERIFY(state != ImageLibrary::State::Loading); // nada foi para a fila de download
+
+        // Segundo plano: a única imagem do catálogo já está no pacote
+        library.startBackground();
+        QVERIFY(library.backgroundDone());
     }
 };
 

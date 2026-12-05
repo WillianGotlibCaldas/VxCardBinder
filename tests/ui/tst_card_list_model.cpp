@@ -309,6 +309,39 @@ private slots:
         QCOMPARE(proxy.rowCount(), 2); // vazio: sem busca
     }
 
+    void searchRefiltersInOnePass()
+    {
+        // Cartas que casam espalhadas pelo catálogo: o filtro incremental
+        // emitiria um rowsRemoved por trecho e travava a janela em "Todas"
+        QList<vx::domain::CatalogEntry> entries;
+        for (int i = 0; i < 200; ++i) {
+            vx::domain::CatalogEntry entry =
+                makeEntry(QStringLiteral("pt"), QStringLiteral("X1-%1").arg(i, 3, 10, QLatin1Char('0')));
+            entry.card.name = i % 2 ? QStringLiteral("Dragão") : QStringLiteral("Elfo");
+            entries.append(entry);
+        }
+        CardListModel model;
+        model.setEntries(entries);
+
+        vx::ui::CardFilterProxy proxy;
+        proxy.setSourceModel(&model);
+        proxy.setSetId(vx::ui::CardFilterProxy::kAllSets);
+        QCOMPARE(proxy.rowCount(), 200);
+
+        QSignalSpy removed(&proxy, &QAbstractItemModel::rowsRemoved);
+        QSignalSpy inserted(&proxy, &QAbstractItemModel::rowsInserted);
+        QSignalSpy layout(&proxy, &QAbstractItemModel::layoutChanged);
+        proxy.setSearchText(QStringLiteral("dragao"));
+        QCOMPARE(proxy.rowCount(), 100);
+        proxy.setSearchText(QString());
+        QCOMPARE(proxy.rowCount(), 200);
+        proxy.setOwnership(vx::ui::CardFilterProxy::Ownership::Owned);
+        QCOMPARE(proxy.rowCount(), 0);
+        QCOMPARE(removed.count(), 0);
+        QCOMPARE(inserted.count(), 0);
+        QCOMPARE(layout.count(), 3);
+    }
+
     void allSetsInSidebarOrder()
     {
         // Catálogo: X1 (2 cartas), depois X2; o menu lateral mostra X2 antes

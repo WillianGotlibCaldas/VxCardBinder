@@ -1,9 +1,17 @@
 #include "storage/catalog_repository.h"
 #include "storage/collection_repository.h"
 #include "storage/database.h"
+#include "storage/image_pack.h"
 #include "storage/image_repository.h"
+#include "storage/library_files.h"
+#include "storage/source_data.h"
 
 #include <QFile>
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QTemporaryDir>
@@ -42,6 +50,31 @@ QList<domain::Card> makeCards(const domain::CardSet &set, int count)
     return cards;
 }
 
+// JSON como objeto: a gravação enxuta reordena as chaves
+QJsonObject json(const QString &text)
+{
+    return QJsonDocument::fromJson(text.toUtf8()).object();
+}
+
+// Executa um script de migração antiga num banco aberto
+bool runScript(QSqlDatabase db, const QString &resource)
+{
+    QFile script(resource);
+    if (!script.open(QIODevice::ReadOnly))
+        return false;
+    QSqlQuery query(db);
+    for (QString statement : QString::fromUtf8(script.readAll()).split(u';')) {
+        QStringList lines;
+        for (const QString &line : statement.split(u'\n'))
+            if (!line.trimmed().startsWith(QStringLiteral("--")))
+                lines << line;
+        statement = lines.join(u'\n').trimmed();
+        if (!statement.isEmpty() && !query.exec(statement))
+            return false;
+    }
+    return true;
+}
+
 } // namespace
 
 class TestCatalogRepository : public QObject
@@ -52,7 +85,7 @@ private slots:
     void init()
     {
         QString error;
-        QVERIFY2(m_db.open(QStringLiteral(":memory:"), &error), qPrintable(error));
+        QVERIFY2(m_db.openInMemory(&error), qPrintable(error));
     }
 
     void cleanup() { m_db.close(); }
@@ -242,17 +275,22 @@ private slots:
                 values << entry.card.variants;
             return values;
         };
+        // Calculados na gravação: nada fica para o atualizador
         const QList<int> fromJson = variants();
-        QCOMPARE(repo.fillMissingVariants(), 8);
+        QCOMPARE(fromJson.at(1), int(domain::VariantHolo));
         QCOMPARE(repo.fillMissingVariants(), 0);
         QCOMPARE(variants(), fromJson);
 
-        // JSON novo (B + F): lido do JSON até o cálculo, depois da coluna
+        // JSON novo (B + F): a coluna acompanha o JSON gravado
         ptCards[1].sourceJson = QStringLiteral(R"({"variants":{"normal":true,"holo":true,"reverse":false}})");
         QVERIFY2(repo.saveSetCards(pt, ptCards), qPrintable(repo.lastError()));
         const int expected = domain::VariantNormal | domain::VariantHolo;
         QCOMPARE(variants().at(1), expected);
-        QVERIFY(repo.fillMissingVariants() > 0);
+        QCOMPARE(repo.fillMissingVariants(), 0);
+
+        // Linha antiga sem o valor calculado: o atualizador preenche do JSON
+        QVERIFY(QSqlQuery(m_db.connection()).exec(QStringLiteral("UPDATE cards SET variants = NULL")));
+        QCOMPARE(repo.fillMissingVariants(), 8);
         QCOMPARE(variants().at(1), expected);
     }
 
@@ -269,6 +307,8 @@ private slots:
         QVERIFY2(repo.saveSetCards(en, cards), qPrintable(repo.lastError()));
         const int expected = domain::VariantNormal | domain::VariantEtched;
         QCOMPARE(repo.loadCatalog().at(0).card.variants, expected);
+        QCOMPARE(repo.fillMissingVariants(), 0);
+        QVERIFY(QSqlQuery(m_db.connection()).exec(QStringLiteral("UPDATE cards SET variants = NULL")));
         QCOMPARE(repo.fillMissingVariants(), 1);
         QCOMPARE(repo.loadCatalog().at(0).card.variants, expected);
     }
@@ -568,7 +608,7 @@ private slots:
         detail.rarity = QStringLiteral("Comum");
         detail.illustrator = QStringLiteral("Fulano");
         QVERIFY2(repo.saveCardDetails({detail}), qPrintable(repo.lastError()));
-        QCOMPARE(repo.cardSourceJson(QStringLiteral("pt"), QStringLiteral("X1-001")), detail.sourceJson);
+        QCOMPARE(json(repo.cardSourceJson(QStringLiteral("pt"), QStringLiteral("X1-001"))), json(detail.sourceJson));
 
         // Nova sincronização da lista: não pode apagar o detalhe
         domain::CardSet listItem = set;
@@ -576,7 +616,7 @@ private slots:
         listItem.detailLevel = domain::DetailListItem;
         QVERIFY(repo.saveSetCards(set, cards));
         QVERIFY(repo.upsertSets({listItem}));
-        QCOMPARE(repo.cardSourceJson(QStringLiteral("pt"), QStringLiteral("X1-001")), detail.sourceJson);
+        QCOMPARE(json(repo.cardSourceJson(QStringLiteral("pt"), QStringLiteral("X1-001"))), json(detail.sourceJson));
 
         repo.setLanguagePriority({QStringLiteral("pt")});
         const QList<domain::CatalogEntry> entries = repo.loadCatalog();
@@ -584,9 +624,9 @@ private slots:
         QVERIFY(repo.cardsNeedingDetail({QStringLiteral("pt")}, 10, 30).isEmpty());
 
         QSqlQuery query(m_db.connection());
-        QVERIFY(query.exec(QStringLiteral("SELECT source_json, detail_level FROM card_sets WHERE id = 'X1'")));
+        QVERIFY(query.exec(QStringLiteral("SELECT source_data, detail_level FROM card_sets WHERE id = 'X1'")));
         QVERIFY(query.next());
-        QCOMPARE(query.value(0).toString(), set.sourceJson);
+        QCOMPARE(json(storage::unpackSourceJson(query.value(0))), json(set.sourceJson));
         QCOMPARE(query.value(1).toInt(), static_cast<int>(domain::DetailFull));
     }
 
@@ -659,18 +699,8 @@ private slots:
             QSqlDatabase raw = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), QStringLiteral("tst_v1"));
             raw.setDatabaseName(path);
             QVERIFY(raw.open());
-            QFile script(QStringLiteral(":/vx/storage/migrations/001_inicial.sql"));
-            QVERIFY(script.open(QIODevice::ReadOnly));
+            QVERIFY(runScript(raw, QStringLiteral(":/vx/storage/migrations/001_inicial.sql")));
             QSqlQuery query(raw);
-            for (QString statement : QString::fromUtf8(script.readAll()).split(u';')) {
-                QStringList lines;
-                for (const QString &line : statement.split(u'\n'))
-                    if (!line.trimmed().startsWith(QStringLiteral("--")))
-                        lines << line;
-                statement = lines.join(u'\n').trimmed();
-                if (!statement.isEmpty())
-                    QVERIFY(query.exec(statement));
-            }
             QVERIFY(query.exec(QStringLiteral(
                 "INSERT INTO card_sets (id, name, card_count_total, card_count_official) VALUES ('A1', 'Antiga', 1, 1)")));
             QVERIFY(query.exec(QStringLiteral(
@@ -681,10 +711,19 @@ private slots:
         }
         QSqlDatabase::removeDatabase(QStringLiteral("tst_v1"));
 
-        storage::Database migrated(QStringLiteral("tst_migrated"));
+        // Arquivo antigo separado em catálogo e dados do usuário
+        storage::LibraryFiles files;
+        files.legacy = path;
+        files.catalog = dir.filePath(QStringLiteral("cache/catalog.db"));
+        files.user = dir.filePath(QStringLiteral("data/user.db"));
         QString error;
-        QVERIFY2(migrated.open(path, &error), qPrintable(error));
+        QVERIFY2(storage::prepareLibraryFiles(files, &error), qPrintable(error));
+        QVERIFY(!QFileInfo::exists(path));
+
+        storage::Database migrated(QStringLiteral("tst_migrated"));
+        QVERIFY2(migrated.open(files.catalog, files.user, &error), qPrintable(error));
         QCOMPARE(migrated.schemaVersion(), storage::Database::latestSchemaVersion());
+        QCOMPARE(migrated.userSchemaVersion(), storage::Database::latestUserSchemaVersion());
 
         storage::CatalogRepository repo(migrated.connection());
         repo.setLanguagePriority({QStringLiteral("pt-br")});
@@ -694,6 +733,204 @@ private slots:
         QCOMPARE(entries.first().card.rarity, QStringLiteral("One Diamond"));
         // Dados antigos não têm o JSON original: a coleção é buscada de novo (R2)
         QCOMPARE(repo.setsNeedingCardSync(QStringLiteral("pt-br")), QStringList{QStringLiteral("A1")});
+    }
+
+    void splitsLegacyUserDataAndPacksJson()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("collection.db"));
+        QString error;
+        // collection.db da 1.1.0: catálogo com JSON em texto, coleção e deck
+        QVERIFY2(storage::Database::migrateLegacy(path, &error), qPrintable(error));
+        {
+            QSqlDatabase raw = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), QStringLiteral("tst_v16"));
+            raw.setDatabaseName(path);
+            QVERIFY(raw.open());
+            QSqlQuery query(raw);
+            QVERIFY(query.exec(QStringLiteral(
+                "INSERT INTO card_sets (language, id, name, source_json, detail_level)"
+                " VALUES ('en', 'dmu', 'Dominaria United', '{\"object\":\"set\",\"code\":\"dmu\",\"uri\":\"x\"}', 3)")));
+            QVERIFY(query.exec(QStringLiteral(
+                "INSERT INTO cards (language, id, set_id, local_id, name, source_json, detail_level)"
+                " VALUES ('en', 'dmu-1', 'dmu', '1', 'Carta',"
+                " '{\"object\":\"card\",\"name\":\"Carta\",\"type_line\":\"Creature\",\"finishes\":[\"nonfoil\",\"foil\"],"
+                "   \"prices\":{\"usd\":\"1\"},\"image_uris\":{\"normal\":\"x\"},\"purchase_uris\":{\"a\":\"b\"}}', 3)")));
+            QVERIFY(query.exec(QStringLiteral("INSERT INTO owned_cards (card_id, variant, quantity) VALUES ('dmu-1', 2, 3)")));
+            QVERIFY(query.exec(QStringLiteral("INSERT INTO decks (id, name, format) VALUES (7, 'Meu deck', 'modern')")));
+            QVERIFY(query.exec(QStringLiteral(
+                "INSERT INTO deck_cards (deck_id, card_id, variant, quantity) VALUES (7, 'dmu-1', 1, 4)")));
+            raw.close();
+        }
+        QSqlDatabase::removeDatabase(QStringLiteral("tst_v16"));
+
+        storage::LibraryFiles files;
+        files.legacy = path;
+        files.catalog = dir.filePath(QStringLiteral("catalog.db"));
+        files.user = dir.filePath(QStringLiteral("user.db"));
+        {
+            // user.db vazio criado antes da separação (ex.: atualizador
+            // aberto primeiro): a coleção ainda vem do arquivo antigo
+            storage::Database early(QStringLiteral("tst_split_early"));
+            QVERIFY(early.open(dir.filePath(QStringLiteral("early.db")), files.user));
+        }
+        QVERIFY2(storage::prepareLibraryFiles(files, &error), qPrintable(error));
+        QVERIFY(!QFileInfo::exists(path));
+
+        storage::Database db(QStringLiteral("tst_split"));
+        QVERIFY2(db.open(files.catalog, files.user, &error), qPrintable(error));
+        QSqlQuery query(db.connection());
+        QVERIFY(query.exec(QStringLiteral("SELECT quantity FROM userdata.owned_cards WHERE card_id = 'dmu-1'")));
+        QVERIFY(query.next());
+        QCOMPARE(query.value(0).toInt(), 3);
+        QVERIFY(query.exec(QStringLiteral(
+            "SELECT d.name, d.format, c.quantity FROM decks d JOIN deck_cards c ON c.deck_id = d.id")));
+        QVERIFY(query.next());
+        QCOMPARE(query.value(0).toString(), QStringLiteral("Meu deck"));
+        QCOMPARE(query.value(1).toString(), QStringLiteral("modern"));
+        QCOMPARE(query.value(2).toInt(), 4);
+        // Próximo deck continua a numeração (AUTOINCREMENT)
+        QVERIFY(query.exec(QStringLiteral("INSERT INTO decks (name) VALUES ('Outro')")));
+        QCOMPARE(query.lastInsertId().toInt(), 8);
+
+        storage::CatalogRepository repo(db.connection());
+        const QJsonObject card = json(repo.cardSourceJson(QStringLiteral("en"), QStringLiteral("dmu-1")));
+        QCOMPARE(card.value(QLatin1String("type_line")).toString(), QStringLiteral("Creature"));
+        QVERIFY(!card.contains(QLatin1String("prices")));
+        QVERIFY(!card.contains(QLatin1String("image_uris")));
+        QVERIFY(!card.contains(QLatin1String("purchase_uris")));
+        repo.setLanguagePriority({QStringLiteral("en")});
+        const QList<domain::CatalogEntry> entries = repo.loadCatalog();
+        QCOMPARE(entries.size(), 1);
+        QCOMPARE(entries.first().card.variants, domain::VariantNormal | domain::VariantHolo);
+    }
+
+    void installsSeedOnlyWhenNewer()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString seed = dir.filePath(QStringLiteral("seed/catalog.db"));
+        QDir().mkpath(dir.filePath(QStringLiteral("seed")));
+        auto writeSeed = [&](const QString &builtAt, const QString &setId) {
+            QFile::remove(seed);
+            storage::Database db(QStringLiteral("tst_seed_writer"));
+            QString error;
+            QVERIFY2(db.open(seed, QStringLiteral(":memory:"), &error), qPrintable(error));
+            storage::CatalogRepository repo(db.connection());
+            QVERIFY(repo.upsertSets({makeSet(QStringLiteral("pt"), setId, 1)}));
+            QSqlQuery query(db.connection());
+            query.prepare(QStringLiteral("INSERT INTO catalog_info (key, value) VALUES ('seed_built_at', ?)"));
+            query.addBindValue(builtAt);
+            QVERIFY(query.exec());
+            QVERIFY(query.exec(QStringLiteral("PRAGMA journal_mode = DELETE")));
+        };
+        auto setIds = [&](const QString &catalog, const QString &user) {
+            storage::Database db(QStringLiteral("tst_seed_reader"));
+            QString error;
+            [&] { QVERIFY2(db.open(catalog, user, &error), qPrintable(error)); }();
+            QStringList ids;
+            QSqlQuery query(db.connection());
+            query.exec(QStringLiteral("SELECT id FROM card_sets ORDER BY id"));
+            while (query.next())
+                ids << query.value(0).toString();
+            return ids;
+        };
+
+        storage::LibraryFiles files;
+        files.catalog = dir.filePath(QStringLiteral("catalog.db"));
+        files.user = dir.filePath(QStringLiteral("user.db"));
+        files.seedCatalog = seed;
+
+        writeSeed(QStringLiteral("2026-01-01T00:00:00Z"), QStringLiteral("A1"));
+        QVERIFY(storage::prepareLibraryFiles(files));
+        QCOMPARE(setIds(files.catalog, files.user), QStringList{QStringLiteral("A1")});
+        QCOMPARE(storage::seedBuiltAt(files.catalog), QStringLiteral("2026-01-01T00:00:00Z"));
+        {
+            // Coleção do usuário: nunca tocada pela troca do catálogo
+            storage::Database db(QStringLiteral("tst_seed_user"));
+            QVERIFY(db.open(files.catalog, files.user));
+            QVERIFY(QSqlQuery(db.connection())
+                        .exec(QStringLiteral("INSERT INTO owned_cards (card_id, variant, quantity) VALUES ('A1-001', 1, 2)")));
+        }
+
+        // Semente mais antiga (ou igual): o catálogo atual fica
+        writeSeed(QStringLiteral("2025-06-01T00:00:00Z"), QStringLiteral("OLD"));
+        QVERIFY(storage::prepareLibraryFiles(files));
+        QCOMPARE(setIds(files.catalog, files.user), QStringList{QStringLiteral("A1")});
+
+        // Semente mais nova: o catálogo é trocado; a coleção continua
+        writeSeed(QStringLiteral("2026-06-01T00:00:00Z"), QStringLiteral("B2"));
+        QVERIFY(storage::prepareLibraryFiles(files));
+        QCOMPARE(setIds(files.catalog, files.user), QStringList{QStringLiteral("B2")});
+        storage::Database db(QStringLiteral("tst_seed_check"));
+        QVERIFY(db.open(files.catalog, files.user));
+        QSqlQuery owned(db.connection());
+        QVERIFY(owned.exec(QStringLiteral("SELECT quantity FROM owned_cards WHERE card_id = 'A1-001'")));
+        QVERIFY(owned.next());
+        QCOMPARE(owned.value(0).toInt(), 2);
+    }
+
+    void slimSourceJsonKeepsWhatTheProgramUses()
+    {
+        const QByteArray scryfall =
+            "{\"object\":\"card\",\"id\":\"u1\",\"name\":\"Fable\",\"type_line\":\"Enchantment\","
+            "\"legalities\":{\"modern\":\"legal\"},\"finishes\":[\"nonfoil\"],\"cmc\":3,"
+            "\"card_faces\":[{\"name\":\"A\",\"oracle_text\":\"x\",\"image_uris\":{\"n\":\"u\"},\"artist\":\"y\"}],"
+            "\"prices\":{\"usd\":\"1\"},\"related_uris\":{\"e\":\"u\"},\"tcgplayer_id\":5,\"frame\":\"2015\"}";
+        const QJsonObject slim = QJsonDocument::fromJson(storage::slimSourceJson(scryfall)).object();
+        for (const char *key : {"id", "name", "type_line", "legalities", "finishes", "cmc", "card_faces"})
+            QVERIFY2(slim.contains(QLatin1String(key)), key);
+        for (const char *key : {"object", "prices", "related_uris", "tcgplayer_id", "frame"})
+            QVERIFY2(!slim.contains(QLatin1String(key)), key);
+        const QJsonObject face = slim.value(QLatin1String("card_faces")).toArray().first().toObject();
+        QVERIFY(face.contains(QLatin1String("oracle_text")));
+        QVERIFY(!face.contains(QLatin1String("image_uris")));
+
+        // TCGdex: só os preços do TCGplayer ficam (acabamentos gerados)
+        const QByteArray tcgdex = "{\"id\":\"sv1-1\",\"hp\":70,\"variants\":{\"normal\":true},"
+                                  "\"pricing\":{\"cardmarket\":{\"avg\":1},\"tcgplayer\":{\"normal\":{}}}}";
+        const QJsonObject pokemon = QJsonDocument::fromJson(storage::slimSourceJson(tcgdex)).object();
+        QCOMPARE(pokemon.value(QLatin1String("hp")).toInt(), 70);
+        QVERIFY(pokemon.value(QLatin1String("variants")).isObject());
+        const QJsonObject pricing = pokemon.value(QLatin1String("pricing")).toObject();
+        QVERIFY(pricing.contains(QLatin1String("tcgplayer")));
+        QVERIFY(!pricing.contains(QLatin1String("cardmarket")));
+
+        // Compressão e volta; texto JSON sem compressão também é lido
+        const QString text = QString::fromUtf8(tcgdex);
+        QCOMPARE(json(storage::unpackSourceJson(storage::packSourceJson(text))),
+                 QJsonDocument::fromJson(storage::slimSourceJson(tcgdex)).object());
+        QCOMPARE(storage::unpackSourceJson(QVariant(text)), text);
+        QVERIFY(storage::unpackSourceJson(QVariant()).isEmpty());
+    }
+
+    void imagePackRoundTrip()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("images.pack"));
+        {
+            storage::ImagePackWriter writer(QStringLiteral("tst_pack_writer"));
+            QString error;
+            QVERIFY2(writer.open(path, &error), qPrintable(error));
+            QVERIFY(writer.add(QStringLiteral("https://x/a"), QStringLiteral("low"), QByteArray("RIFF1234WEBP")));
+            QVERIFY(writer.add(QStringLiteral("https://x/s.svg"), QStringLiteral("symbol"), QByteArray("<svg/>")));
+            QVERIFY(writer.contains(QStringLiteral("https://x/a"), QStringLiteral("low")));
+            QVERIFY2(writer.finish(QStringLiteral("2026-12-04T00:00:00Z"), &error), qPrintable(error));
+            QCOMPARE(writer.count(), 2);
+        }
+        QVERIFY(!QFileInfo::exists(path + QStringLiteral("-wal")));
+
+        storage::ImagePack pack(QStringLiteral("tst_pack_reader"));
+        QVERIFY(pack.open(path));
+        QCOMPARE(pack.read(QStringLiteral("https://x/a"), QStringLiteral("low")), QByteArray("RIFF1234WEBP"));
+        QVERIFY(pack.contains(QStringLiteral("https://x/s.svg"), QStringLiteral("symbol")));
+        QVERIFY(!pack.contains(QStringLiteral("https://x/a"), QStringLiteral("high")));
+        QVERIFY(pack.read(QStringLiteral("https://x/b"), QStringLiteral("low")).isEmpty());
+
+        storage::ImagePack missing(QStringLiteral("tst_pack_missing"));
+        QVERIFY(!missing.open(dir.filePath(QStringLiteral("nao_existe.pack"))));
+        QVERIFY(missing.read(QStringLiteral("https://x/a"), QStringLiteral("low")).isEmpty());
     }
 
 private:

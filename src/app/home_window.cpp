@@ -3,6 +3,7 @@
 #include "help_dialogs.h"
 
 #include "foundation/app_paths.h"
+#include "library_database.h"
 #include "storage/library_stats.h"
 #include "ui/game_emblem.h"
 
@@ -284,7 +285,7 @@ void HomeWindow::refresh()
 {
     for (auto it = m_stats.cbegin(); it != m_stats.cend(); ++it) {
         const vx::storage::LibraryStats stats =
-            vx::storage::readLibraryStats(vx::foundation::databaseFilePath(it.key()));
+            vx::storage::readLibraryStats(userDataFile(it.key()));
         it.value()->setText(statsText(stats.exists, stats.decks, stats.ownedCopies, stats.ownedCards));
     }
 }

@@ -125,6 +125,51 @@ Definida em 2026-11-27.
    identificação (`uuid`, `setCode`, `number`, `name`, `finishes`). A lista de
    coleções do MTGJSON (12 MB, com decks) vira um resumo em `source_documents`
    (código, nome, tradução e se foi impressa em português).
+7. **JSON enxuto e comprimido** (2026-12-04): o JSON de origem é gravado na
+   coluna `source_data`, sem os campos que o programa não usa, comprimido com
+   zlib (`storage/source_data.h`). No Magic, isso leva de 5,2 KB para cerca de
+   0,6 KB por carta.
+   - **Scryfall (Magic)**: fica uma lista fixa de campos: identificação
+     (`id`, `oracle_id`, `lang`, `set`, `set_name`, `collector_number`,
+     `released_at`), texto e tipo (`name`, `printed_name`, `type_line`,
+     `printed_type_line`, `oracle_text`, `printed_text`, `layout`,
+     `keywords`), custo e cores (`mana_cost`, `cmc`, `colors`,
+     `color_identity`, `produced_mana`), combate (`power`, `toughness`,
+     `loyalty`, `defense`), `legalities`, `finishes`, `rarity`, `artist` e
+     `card_faces` (com os mesmos campos de texto, tipo e combate). Saem as
+     URLs (`*_uri`, `*_uris`, `image_uris`), os preços, os ids de outros
+     serviços (TCGplayer, Cardmarket, MTGO, Arena) e as marcações de impressão
+     (moldura, promo, borda).
+   - **Demais fontes** (TCGdex, pokemon-tcg-data, base do Pocket, MTGJSON): o
+     JSON já é pequeno. Saem as URLs e os preços, menos os do TCGplayer, que
+     dão os acabamentos das cartas com variantes geradas.
+   - **Acabamentos calculados ao gravar**: a coluna `variants` é preenchida
+     junto com o JSON. A leitura do catálogo não abre o JSON.
+   - Campo novo que o programa passe a usar: entra na lista e volta com a
+     próxima atualização da fonte (regra 3: o mesmo nível substitui).
+
+## Arquivos de cada biblioteca
+
+Definida em 2026-12-04. Cada jogo tem dois arquivos SQLite, abertos juntos
+numa conexão (o de usuário anexado como `userdata`):
+
+| Arquivo | Onde | Conteúdo |
+|---|---|---|
+| `catalog.db` | `%LOCALAPPDATA%\VxCardBinder\<jogo>\` | catálogo, documentos das fontes, registro de imagens |
+| `user.db` | `%APPDATA%\VxCardBinder\<jogo>\` | coleção (`owned_cards`) e decks |
+
+1. **Catálogo substituível**: nada do usuário fica no `catalog.db`. Ele pode
+   ser trocado inteiro pela semente do instalador.
+2. **Semente do instalador**: `<instalação>\seed\<jogo>\catalog.db` e
+   `images.pack`, gerados pelo `VxSeedBuilder` a partir da biblioteca de quem
+   monta o instalador. Na abertura, sem `catalog.db` (instalação nova), a
+   semente é copiada. Com `catalog.db`, a cópia só acontece quando a semente
+   é mais nova que a que originou o catálogo (`catalog_info.seed_built_at`).
+   Depois disso, a atualização só busca o que mudou nas fontes.
+3. **Versão 1.1.0 e anteriores**: o `collection.db` único é separado na
+   primeira abertura. Coleção e decks vão para o `user.db`, e o catálogo vem
+   da semente (ou é convertido do arquivo antigo). O arquivo antigo só é
+   apagado depois que os dois novos existem.
 
 ## R3. Coleta aos poucos, gravando conforme chega
 
@@ -172,7 +217,22 @@ Definida em 2026-11-27.
    são buscados em PNG.
 7. **Indisponível**: imagem que não existe na fonte fica registrada como
    `unavailable` e só é tentada de novo depois de 30 dias.
-8. **Outras fontes**: imagens do pokemontcg.io ficam em `pokemontcg` (ou
+8. **Pacote do instalador** (2026-12-04): as imagens da grade (cartas na
+   qualidade `low`, logos e símbolos de coleção) vêm no instalador, num
+   arquivo SQLite por jogo (`<instalação>\seed\<jogo>\images.pack`, tabela
+   `images`: URL base, qualidade, bytes). Um arquivo só, em vez de centenas
+   de milhares de arquivos soltos, instala mais rápido e não desperdiça o
+   espaço do cluster de cada arquivo. As cartas vão em WebP com no máximo
+   366 px de largura (o dobro dos 180 px da grade, nítido em telas de até
+   200%) e qualidade 70. Magic (2026-12-05) vai com 300 px e qualidade 40,
+   cerca de 12 KB por carta, contra 108 KB do JPG da Scryfall: são cerca de
+   100 mil imagens, e assim o instalador cabe no limite de 2 GiB por arquivo
+   das releases do GitHub, ainda nítido em telas de até 150%. Um pacote
+   gerado com outra conversão é reconvertido a partir das próprias imagens
+   (`card_encoding` em `pack_info`), sem baixar de novo. Logos e símbolos vão em WebP ou no formato original, o
+   que for menor; SVG fica como está. A busca segue esta ordem: pacote,
+   biblioteca local, download. O que está no pacote nunca é baixado.
+9. **Outras fontes**: imagens do pokemontcg.io ficam em `pokemontcg` (ou
    `scrydex`, servidor das coleções novas) e são PNG. Imagens do pacote do
    TCG Pocket ficam em `pocketdben	cgp<coleção><número>low.webp`,
    colocadas pelo instalador do pacote.

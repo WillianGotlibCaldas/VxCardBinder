@@ -1,7 +1,8 @@
 ; Instalador do VxCardBinder (Inno Setup 6).
 ; Gerado por create_installer.cmd, que passa VERSION e BUILD_NUMBER e monta
 ; a pasta app\ (VxCardBinder.exe, VxCardBinderUpdater.exe + Qt via
-; windeployqt) ao lado deste arquivo.
+; windeployqt) e a pasta seed\ (catálogo e imagens de cada jogo) ao lado
+; deste arquivo.
 ; Os dados do usuário (%APPDATA%\VxCardBinder e %LOCALAPPDATA%\VxCardBinder:
 ; coleção, decks e biblioteca de imagens) nunca são apagados pelo instalador.
 
@@ -59,6 +60,12 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "app\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Semente de cada jogo (seed\<jogo>, gerada pelo VxSeedBuilder): o catálogo é
+; copiado para a pasta do usuário na primeira abertura; o pacote de imagens é
+; lido daqui. As imagens já são WebP: comprimir de novo só deixaria o
+; instalador mais lento de gerar e abrir.
+Source: "seed\*.db"; DestDir: "{app}\seed"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "seed\*.pack"; DestDir: "{app}\seed"; Flags: ignoreversion recursesubdirs createallsubdirs nocompression
 Source: "vc_redist.x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 
 [Icons]
