@@ -7,12 +7,14 @@ abertura depois de cada atualização, com a seção da versão instalada em
 destaque. Os itens são em Markdown.
 -->
 
-## 1.2.0
+## 1.2.1
 
 * O catálogo e as imagens das cartas de Pokémon e Magic agora vêm no instalador. O programa abre pronto para usar, sem baixar a biblioteca inteira, e a atualização busca só o que saiu depois.
 * Imagens em WebP, num pacote único por jogo: cerca de um quarto do tamanho das imagens baixadas antes, sem perder nitidez na grade.
 * Catálogo bem menor no disco: do Magic, por exemplo, ficam só os dados que o programa usa, comprimidos.
 * Coleção e decks ficam num arquivo próprio (`user.db`), separado do catálogo. Na primeira abertura, o arquivo antigo é dividido sozinho, sem perder nada.
+* Novos símbolos de tipo do Pokémon nos filtros do editor de deck e no menu de cores dos decks.
+* A busca por nome não trava mais o programa com a biblioteca inteira carregada.
 
 ## 1.1.0
 
