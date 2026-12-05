@@ -8,10 +8,11 @@
 
 namespace vx::ui {
 
-// Ícones dos filtros da coleção no editor de deck, desenhados pelo próprio
-// app (sem imagens de terceiros):
-//   tipo elemental : círculo na cor do tipo com um glifo (chama, gota...)
-//   grupo da carta : quadrado arredondado com um glifo (Treinador, Estádio...)
+// Ícones dos filtros da coleção no editor de deck:
+//   tipo elemental : Pokémon usa os símbolos de tipo em PNG dos recursos
+//                    (games/pokemon/types/); os demais, círculo na cor do
+//                    tipo com um glifo desenhado pelo app
+//   grupo da carta : quadrado arredondado com um glifo preto (Treinador, Estádio...)
 
 QColor elementColor(domain::ElementType element);
 QString elementName(domain::ElementType element); // "Fogo", "Água"...
