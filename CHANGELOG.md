@@ -7,6 +7,14 @@ abertura depois de cada atualização, com a seção da versão instalada em
 destaque. Os itens são em Markdown.
 -->
 
+## 1.2.2
+
+* Nova aba Curva na análise dos decks de Magic: custo médio de mana, mediana, perfil da curva (agressiva, midrange ou controle), gráficos de mágicas e de criaturas por custo, chance de ter os terrenos no turno e custo médio por tipo. O Resumo mostra o custo médio de mana do deck.
+* Novas abas Energia e Atacantes na análise dos decks de Pokémon: custo médio de ataque, atacantes por custo, chance de ter as Energias a cada turno, tipos de Energia pedidos e disponíveis, turno do primeiro ataque, dano por Energia, prêmios, fraquezas, recuo, HP dos Básicos e linhas de evolução. O Resumo mostra o custo médio de ataque.
+* Novos avisos na Avaliação dos decks de Pokémon: fraqueza compartilhada, ataques caros para as Energias do deck, recuo caro sem troca e linhas de evolução finas.
+* Busca no menu de coleções da tela Coleção, em Pokémon e Magic: encontra a coleção pelo nome, pela série ou pelo código, sem diferenciar acentos.
+* O deck aberto mostra as estatísticas e as análises na hora, sem esperar o catálogo inteiro carregar.
+
 ## 1.2.1
 
 * O catálogo e as imagens das cartas de Pokémon e Magic agora vêm no instalador. O programa abre pronto para usar, sem baixar a biblioteca inteira, e a atualização busca só o que saiu depois.
