@@ -11,6 +11,7 @@
 #include "storage/database.h"
 #include "storage/deck_repository.h"
 #include "storage/image_repository.h"
+#include "ui/bar_chart.h"
 #include "ui/card_delegate.h"
 #include "ui/card_list_model.h"
 #include "ui/deck_analysis_view.h"
@@ -382,6 +383,65 @@ private slots:
     }
 
     // Painel à direita: avaliação, simulação e sugestões acompanham o deck
+    void magicCurveTab()
+    {
+        ui::DeckAnalysisView view(domain::Game::Magic, new QWidget);
+        QCOMPARE(view.count(), 5);
+        QCOMPARE(view.tabText(view.tabIndex(ui::DeckAnalysisView::CurveTab)), QStringLiteral("Curva"));
+        QCOMPARE(view.tabIndex(ui::DeckAnalysisView::CurveTab), 2); // logo depois da Avaliação
+
+        domain::DeckCardType spell;
+        spell.kind = domain::DeckCardKind::Creature;
+        spell.manaValue = 2;
+        domain::DeckCardType mountain;
+        mountain.kind = domain::DeckCardKind::Land;
+        const QList<analysis::DeckEntry> entries{{QStringLiteral("a"), QStringLiteral("Bear"), 4, spell},
+                                                 {QStringLiteral("m"), QStringLiteral("Mountain"), 4, mountain}};
+        view.setDeck(entries, domain::deckRules(domain::Game::Magic, domain::DeckFormat::Standard),
+                     domain::DeckFormat::Standard);
+        auto *average = view.findChild<QLabel *>(QStringLiteral("curveAverage"));
+        QVERIFY(average);
+        QCOMPARE(average->text(), QLocale().toString(2.0, 'f', 2));
+        auto *chart = view.findChild<ui::BarChart *>(QStringLiteral("curveChart"));
+        QVERIFY(chart);
+        QCOMPARE(chart->bars().at(2).value, 4.0);
+    }
+
+    // Leitura completa dos tipos ainda não chegou (catálogo grande): as cartas
+    // do deck são classificadas na hora, ao abrir e ao colocar
+    void deckWorksBeforeCardTypesLoad()
+    {
+        const qint64 deckId = m_decks->createDeck(QStringLiteral("Tipos pendentes"));
+        QVERIFY(deckId > 0);
+        DeckEditorPage page(m_decks.get(), &m_model, m_images.get());
+        page.setCardTypes({}); // como a janela faz até a thread de leitura terminar
+        page.resize(1280, 860);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        page.openDeck(deckId, false);
+
+        auto *view = page.findChild<ui::DeckAnalysisView *>(QStringLiteral("deckAnalysis"));
+        auto *collection = page.findChild<QListView *>(QStringLiteral("collectionView"));
+        for (int i = 0; i < 4; ++i) {
+            const QModelIndex index = find(collection->model(), QStringLiteral("Pikachu"));
+            QVERIFY(index.isValid());
+            collection->scrollTo(index);
+            QTest::mouseClick(collection->viewport(), Qt::LeftButton, {}, collection->visualRect(index).center());
+        }
+        QCOMPARE(view->analysis().total, 4);
+        QCOMPARE(view->analysis().basics, 4);
+        QCOMPARE(page.findChild<QLabel *>(QStringLiteral("stat:unknown"))->text(), QStringLiteral("0"));
+
+        // Reaberto, ainda sem a leitura completa: continua classificado
+        QVERIFY(page.save());
+        DeckEditorPage reopened(m_decks.get(), &m_model, m_images.get());
+        reopened.setCardTypes({});
+        reopened.openDeck(deckId, false);
+        auto *reopenedView = reopened.findChild<ui::DeckAnalysisView *>(QStringLiteral("deckAnalysis"));
+        QCOMPARE(reopenedView->analysis().basics, 4);
+        QVERIFY(m_decks->deleteDeck(deckId)); // os próximos testes contam os decks
+    }
+
     void analysisPanelFollowsDeck()
     {
         const qint64 deckId = m_decks->createDeck(QStringLiteral("Análise"));
@@ -394,7 +454,10 @@ private slots:
 
         auto *view = page.findChild<ui::DeckAnalysisView *>(QStringLiteral("deckAnalysis"));
         QVERIFY(view);
-        QCOMPARE(view->tabText(ui::DeckAnalysisView::SummaryTab), QStringLiteral("Resumo"));
+        QCOMPARE(view->tabText(view->tabIndex(ui::DeckAnalysisView::SummaryTab)), QStringLiteral("Resumo"));
+        QCOMPARE(view->count(), 4); // aba Curva só em Magic
+        QCOMPARE(view->tabIndex(ui::DeckAnalysisView::CurveTab), -1);
+        QVERIFY(!page.findChild<QLabel *>(QStringLiteral("stat:averageMana")));
         QCOMPARE(view->analysis().total, 0);
 
         auto *collection = page.findChild<QListView *>(QStringLiteral("collectionView"));
@@ -413,13 +476,13 @@ private slots:
         QCOMPARE(view->analysis().total, 12);
         QCOMPARE(view->analysis().basics, 4);
         QVERIFY(!view->analysis().scores.isEmpty());
-        view->setCurrentIndex(ui::DeckAnalysisView::EvaluationTab);
+        view->setCurrentIndex(view->tabIndex(ui::DeckAnalysisView::EvaluationTab));
         auto *overall = page.findChild<QLabel *>(QStringLiteral("overallScore"));
         QVERIFY(overall);
         QCOMPARE(overall->text(), QString::number(view->analysis().overall));
 
         // Simulação: botão joga as partidas
-        view->setCurrentIndex(ui::DeckAnalysisView::SimulationTab);
+        view->setCurrentIndex(view->tabIndex(ui::DeckAnalysisView::SimulationTab));
         auto *simulate = page.findChild<QPushButton *>(QStringLiteral("simulate"));
         QVERIFY(simulate && simulate->isEnabled());
         simulate->click();
@@ -427,7 +490,7 @@ private slots:
         QVERIFY(!page.findChild<QLabel *>(QStringLiteral("simulationResult"))->text().isEmpty());
 
         // Sugestões: Raichu evolui de Pikachu, que está no deck
-        view->setCurrentIndex(ui::DeckAnalysisView::SuggestionsTab);
+        view->setCurrentIndex(view->tabIndex(ui::DeckAnalysisView::SuggestionsTab));
         QStringList names;
         for (const analysis::Suggestion &s : view->suggestions())
             names << s.name;

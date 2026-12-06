@@ -25,6 +25,7 @@ class BarChart;
 //   Avaliação : notas, gráficos, probabilidades e pontos fortes/fracos
 //   Simulação : N partidas jogadas sozinho (goldfish), com regras simples
 //   Sugestões : cartas que combinam com o deck; [+] põe no deck
+//   Curva     : (Magic) custo médio, curva por custo e chance de jogar no turno
 // Tudo calculado no computador, sem IA e sem internet.
 class DeckAnalysisView : public QTabWidget
 {
@@ -54,8 +55,10 @@ public:
     const QList<analysis::Suggestion> &suggestions() const { return m_suggestions; }
     const analysis::SimulationResult &simulation() const { return m_simulation; }
 
-    // Índices das abas
-    enum Tab { SummaryTab, EvaluationTab, SimulationTab, SuggestionsTab };
+    // Abas. CurveTab só existe em Magic, logo depois da Avaliação: a posição
+    // de cada aba vem de tabIndex() (-1 = aba ausente neste jogo).
+    enum Tab { SummaryTab, EvaluationTab, CurveTab, SimulationTab, SuggestionsTab, TabCount };
+    int tabIndex(Tab tab) const;
 
 signals:
     void addCardRequested(const QString &cardId, int variant);
@@ -64,7 +67,9 @@ private:
     QWidget *createEvaluationPage();
     QWidget *createSimulationPage();
     QWidget *createSuggestionsPage();
+    QWidget *createCurvePage();
     void updateEvaluation();
+    void updateCurveView();
     void updateSimulationView();
     void updateSuggestionsView();
     void onTabChanged(int index);
@@ -80,6 +85,7 @@ private:
     CoOccurrenceProvider m_coOccurrence;
     bool m_simulationStale = true;
     bool m_suggestionsStale = true;
+    std::array<QWidget *, TabCount> m_tabPages{};
 
     // Avaliação
     QLabel *m_overallLabel = nullptr;
@@ -100,6 +106,17 @@ private:
     QLabel *m_simulationLabel = nullptr;
     BarChart *m_simulationChart = nullptr;
     QLabel *m_simulationChartTitle = nullptr;
+
+    // Curva de mana (Magic)
+    QLabel *m_curveEmpty = nullptr;
+    QWidget *m_curveBody = nullptr;
+    QLabel *m_curveAverage = nullptr;
+    QLabel *m_curveSummary = nullptr;
+    QLabel *m_curveProfile = nullptr;
+    BarChart *m_curveChart = nullptr;
+    BarChart *m_creatureCurveChart = nullptr;
+    QLabel *m_curveTable = nullptr;
+    QLabel *m_curveByType = nullptr;
 
     // Sugestões
     QCheckBox *m_onlyOwned = nullptr;
