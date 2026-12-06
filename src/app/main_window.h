@@ -160,6 +160,8 @@ private:
     vx::ui::CardListModel *m_model;
     vx::ui::CardFilterProxy *m_proxy;
     QTreeWidget *m_setTree;
+    QLineEdit *m_setSearch = nullptr; // busca no menu de coleções (nome, série, código)
+    QTimer *m_setSearchTimer = nullptr;
     QListView *m_view;
     QLabel *m_countLabel;
     QTimer *m_priorityTimer;

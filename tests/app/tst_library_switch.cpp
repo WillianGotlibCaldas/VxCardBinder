@@ -10,6 +10,8 @@
 
 #include <QIcon>
 #include <QLabel>
+#include <QLineEdit>
+#include <QTreeWidget>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSignalSpy>
@@ -228,6 +230,32 @@ private slots:
         }
         QVERIFY(decks);
         QCOMPARE(decks->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_3));
+    }
+
+    // Busca no topo do menu de coleções, nos dois jogos
+    void setSearchInBothGames()
+    {
+        LibrarySwitcher switcher;
+        for (const QString &id : {QStringLiteral("pokemon"), QStringLiteral("magic")}) {
+            QVERIFY(switcher.switchTo(id));
+            MainWindow *window = switcher.current()->window();
+            auto *search = window->findChild<QLineEdit *>(QStringLiteral("setSearch"));
+            QVERIFY2(search, qPrintable(id));
+            QVERIFY(search->isClearButtonEnabled());
+            auto *tree = window->findChild<QTreeWidget *>();
+            QVERIFY(tree);
+            QCOMPARE(search->parentWidget(), tree->parentWidget()); // logo acima da lista
+            // Texto sem coleção: só "Todas" fica à vista
+            search->setText(QStringLiteral("zzz-nenhuma-colecao"));
+            QTRY_VERIFY([&] {
+                for (int i = 1; i < tree->topLevelItemCount(); ++i) {
+                    if (!tree->topLevelItem(i)->isHidden())
+                        return false;
+                }
+                return true;
+            }());
+            QVERIFY(tree->topLevelItemCount() == 0 || !tree->topLevelItem(0)->isHidden());
+        }
     }
 
     // Novidades: CHANGELOG embutido, com a versão atual no topo
