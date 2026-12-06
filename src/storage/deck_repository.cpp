@@ -438,7 +438,8 @@ domain::DeckCardTypes DeckRepository::loadCardTypesFor(const QStringList *ids) c
     query.setForwardOnly(true);
     // Campos do JSON de origem, nesta ordem:
     // [stage, trainerType, energyType, legal.standard, legal.expanded, types,
-    //  evolveFrom, attacks, effect, abilities]
+    //  evolveFrom, attacks, effect, abilities, hp, retreat, weaknesses,
+    //  resistances, suffix, convertedRetreatCost]
     if (!execWithIds(query,
                      QStringLiteral("SELECT id, category, rarity, source_data, name"
                                     " FROM cards WHERE category IS NOT NULL AND category <> ''"),
@@ -450,7 +451,27 @@ domain::DeckCardTypes DeckRepository::loadCardTypesFor(const QStringList *ids) c
                                QStringLiteral("energyType"),     QStringLiteral("legal.standard"),
                                QStringLiteral("legal.expanded"), QStringLiteral("types"),
                                QStringLiteral("evolveFrom"),     QStringLiteral("attacks"),
-                               QStringLiteral("effect"),         QStringLiteral("abilities")};
+                               QStringLiteral("effect"),         QStringLiteral("abilities"),
+                               QStringLiteral("hp"),             QStringLiteral("retreat"),
+                               QStringLiteral("weaknesses"),     QStringLiteral("resistances"),
+                               QStringLiteral("suffix"),         QStringLiteral("convertedRetreatCost")};
+    // Número que pode vir como texto ("70" na pokemon-tcg-data); -1 = ausente
+    auto number = [](const QJsonValue &value) {
+        if (value.isDouble())
+            return value.toInt();
+        if (value.isString()) {
+            bool ok = false;
+            const int parsed = value.toString().toInt(&ok);
+            return ok ? parsed : -1;
+        }
+        return -1;
+    };
+    auto typesOf = [](const QJsonValue &list) {
+        QStringList out;
+        for (const QJsonValue &item : list.toArray())
+            out << item.toObject().value(QLatin1String("type")).toString();
+        return out;
+    };
     auto legal = [](const QJsonValue &value) {
         if (value.isBool())
             return value.toBool() ? 1 : 0;
@@ -480,8 +501,18 @@ domain::DeckCardTypes DeckRepository::loadCardTypesFor(const QStringList *ids) c
             for (const QJsonValue &element : object.value(QLatin1String("cost")).toArray())
                 cost << element.toString();
             fields.attackCosts << cost;
+            fields.attackNames << object.value(QLatin1String("name")).toString();
+            const QJsonValue damage = object.value(QLatin1String("damage"));
+            fields.attackDamages << (damage.isDouble() ? QString::number(damage.toInt()) : damage.toString());
             text += u'\n' + object.value(QLatin1String("effect")).toString();
         }
+        fields.hp = std::max(number(extra.at(10)), 0);
+        fields.retreat = number(extra.at(11));
+        if (fields.retreat < 0)
+            fields.retreat = number(extra.at(15));
+        fields.weaknesses = typesOf(extra.at(12));
+        fields.resistances = typesOf(extra.at(13));
+        fields.suffix = extra.at(14).toString();
         for (const QJsonValue &ability : extra.at(9).toArray())
             text += u'\n' + ability.toObject().value(QLatin1String("effect")).toString();
         fields.text = text;

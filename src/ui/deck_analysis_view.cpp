@@ -1,6 +1,7 @@
 #include "ui/deck_analysis_view.h"
 
 #include "ui/bar_chart.h"
+#include "ui/type_icon.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -150,6 +151,11 @@ DeckAnalysisView::DeckAnalysisView(domain::Game game, QWidget *summary, QWidget 
     if (m_game == domain::Game::Magic) {
         add(CurveTab, createCurvePage(), tr("Curva"),
             tr("Custo médio de mana, curva por custo e chance de jogar cada carta no turno"));
+    } else {
+        add(EnergyTab, createEnergyPage(), tr("Energia"),
+            tr("Custo dos ataques, Energias por turno, tipos pedidos e turno do primeiro ataque"));
+        add(AttackersTab, createAttackersPage(), tr("Atacantes"),
+            tr("Dano por Energia, prêmios, fraquezas, recuo, HP dos Básicos e linhas de evolução"));
     }
     add(SimulationTab, createSimulationPage(), tr("Simulação"),
         tr("Joga o deck sozinho milhares de vezes para medir os primeiros turnos"));
@@ -162,6 +168,8 @@ DeckAnalysisView::DeckAnalysisView(domain::Game game, QWidget *summary, QWidget 
     connect(m_suggestionTimer, &QTimer::timeout, this, &DeckAnalysisView::refreshSuggestions);
     updateEvaluation();
     updateCurveView();
+    updateEnergyView();
+    updateAttackersView();
     updateSimulationView();
     updateSuggestionsView();
 }
@@ -323,6 +331,8 @@ void DeckAnalysisView::setDeck(const QList<analysis::DeckEntry> &entries, const 
     m_analysis = analysis::analyzeDeck(entries, m_game, rules);
     updateEvaluation();
     updateCurveView();
+    updateEnergyView();
+    updateAttackersView();
     m_simulationStale = true;
     updateSimulationView();
     m_suggestionsStale = true;
@@ -801,6 +811,346 @@ void DeckAnalysisView::updateCurveView()
                            tr("%n carta(s)", nullptr, k.count));
     }
     m_curveByType->setText(byType);
+}
+
+namespace {
+
+// Rótulo de texto rico com quebra de linha (tabelas e listas das abas)
+QLabel *richLabel(const QString &objectName, QWidget *parent)
+{
+    auto *label = new QLabel(parent);
+    label->setObjectName(objectName);
+    label->setTextFormat(Qt::RichText);
+    label->setWordWrap(true);
+    return label;
+}
+
+// Página com dica de vazio e corpo; o corpo recebe o leiaute
+QWidget *emptyAndBody(const QString &emptyText, QLabel **empty, QWidget **body, QVBoxLayout **bodyLayout,
+                      QWidget *parent)
+{
+    auto *content = new QWidget(parent);
+    auto *layout = new QVBoxLayout(content);
+    layout->setContentsMargins(12, 10, 12, 10);
+    layout->setSpacing(4);
+    *empty = hint(emptyText, content);
+    (*empty)->setAlignment(Qt::AlignCenter);
+    layout->addWidget(*empty);
+    *body = new QWidget(content);
+    *bodyLayout = new QVBoxLayout(*body);
+    (*bodyLayout)->setContentsMargins(0, 0, 0, 0);
+    (*bodyLayout)->setSpacing(4);
+    layout->addWidget(*body);
+    layout->addStretch();
+    return content;
+}
+
+QString stageShortName(domain::PokemonStage stage)
+{
+    switch (stage) {
+    case domain::PokemonStage::Basic:
+        return QCoreApplication::translate("DeckAnalysisView", "Básico");
+    case domain::PokemonStage::Stage1:
+        return QCoreApplication::translate("DeckAnalysisView", "Est. 1");
+    case domain::PokemonStage::Stage2:
+        return QCoreApplication::translate("DeckAnalysisView", "Est. 2");
+    default:
+        return QCoreApplication::translate("DeckAnalysisView", "Outro");
+    }
+}
+
+const QString kTableStart = QStringLiteral("<table width='100%' cellspacing='0' cellpadding='2'>");
+const QString kMuted = QStringLiteral("#8A8A8A");
+
+} // namespace
+
+QWidget *DeckAnalysisView::createEnergyPage()
+{
+    QVBoxLayout *body = nullptr;
+    QWidget *content = emptyAndBody(tr("Coloque Pokémon com ataques no deck para ver a análise de Energia."),
+                                    &m_energyEmpty, &m_energyBody, &body, this);
+
+    // Custo médio de ataque em destaque
+    auto *averageRow = new QHBoxLayout;
+    m_energyAverage = new QLabel(m_energyBody);
+    m_energyAverage->setObjectName(QStringLiteral("attackCostAverage"));
+    QFont big = m_energyAverage->font();
+    big.setPointSize(big.pointSize() + 14);
+    big.setBold(true);
+    m_energyAverage->setFont(big);
+    m_energyAverage->setToolTip(tr("Energias do ataque principal (o de maior dano), na média das cópias"));
+    averageRow->addWidget(m_energyAverage);
+    auto *averageText = new QVBoxLayout;
+    auto *caption = new QLabel(tr("Custo médio de ataque"), m_energyBody);
+    QFont captionFont = caption->font();
+    captionFont.setBold(true);
+    captionFont.setPointSize(captionFont.pointSize() + 2);
+    caption->setFont(captionFont);
+    averageText->addWidget(caption);
+    m_energySummary = hint(QString(), m_energyBody);
+    m_energySummary->setObjectName(QStringLiteral("energySummary"));
+    averageText->addWidget(m_energySummary);
+    averageRow->addLayout(averageText, 1);
+    body->addLayout(averageRow);
+
+    body->addWidget(heading(tr("Atacantes por custo"), m_energyBody));
+    m_attackCostChart = new BarChart(m_energyBody);
+    m_attackCostChart->setObjectName(QStringLiteral("attackCostChart"));
+    body->addWidget(m_attackCostChart);
+
+    body->addWidget(heading(tr("Energias até o turno"), m_energyBody));
+    m_energyTurns = richLabel(QStringLiteral("energyTurns"), m_energyBody);
+    body->addWidget(m_energyTurns);
+    body->addWidget(hint(tr("Chance de ter comprado Energias para ligar uma por turno, jogando primeiro "
+                            "(sem contar aceleradores e busca)."),
+                         m_energyBody));
+
+    body->addWidget(heading(tr("Pedido × oferta por tipo"), m_energyBody));
+    m_energyTypes = richLabel(QStringLiteral("energyTypes"), m_energyBody);
+    body->addWidget(m_energyTypes);
+
+    body->addWidget(heading(tr("Primeiro ataque"), m_energyBody));
+    m_firstAttacks = richLabel(QStringLiteral("firstAttacks"), m_energyBody);
+    body->addWidget(m_firstAttacks);
+    body->addWidget(hint(tr("Turno mais cedo, jogando primeiro: ninguém ataca nem evolui no 1º turno; "
+                            "Estágio 2 no 3º (no 2º com Doce Raro); uma Energia ligada por turno."),
+                         m_energyBody));
+    return scrollPage(content, this);
+}
+
+void DeckAnalysisView::updateEnergyView()
+{
+    if (!m_energyBody)
+        return; // Magic: a aba não existe
+    const analysis::DeckAnalysis &a = m_analysis;
+    const bool empty = a.attackers.isEmpty();
+    m_energyEmpty->setVisible(empty);
+    m_energyBody->setVisible(!empty);
+    if (empty)
+        return;
+
+    const QLocale locale;
+    m_energyAverage->setText(locale.toString(a.averageAttackCost, 'f', 2));
+    m_energySummary->setText(tr("%n atacante(s) · %1 Energias · %2 aceleradores", nullptr, a.attackerCopies)
+                                 .arg(a.energies)
+                                 .arg(a.energyAccelerators));
+
+    QList<BarChart::Bar> bars;
+    for (int i = 0; i < int(a.attackCostCurve.size()); ++i) {
+        const QString label = i == 4 ? QStringLiteral("4+") : QString::number(i);
+        bars << BarChart::Bar{label, double(a.attackCostCurve[i]), QColor(0xF2, 0xB1, 0x1E),
+                              tr("%n atacante(s) com ataque de %1 Energia(s)", nullptr, a.attackCostCurve[i])
+                                  .arg(label)};
+    }
+    m_attackCostChart->setBars(bars);
+
+    // Turno a turno: chance de ter as Energias e atacantes que já podem atacar
+    QString turns = kTableStart
+                    + QStringLiteral("<tr style='color:%1'><td>%2</td><td align='right'>%3</td>"
+                                     "<td align='right'>%4</td></tr>")
+                          .arg(kMuted, tr("Turno"), tr("Ter as Energias"), tr("Atacantes de custo até"));
+    for (int t = 1; t <= int(a.energyByTurn.size()); ++t) {
+        int ready = 0;
+        for (const analysis::Attacker &attacker : a.attackers) {
+            if (attacker.cost <= t)
+                ready += attacker.copies;
+        }
+        turns += QStringLiteral("<tr><td>%1º</td><td align='right'><b>%2</b></td><td align='right'>%3</td></tr>")
+                     .arg(t)
+                     .arg(percent(a.energyByTurn[t - 1]),
+                          tr("%1 Energia(s): %2 cópia(s)").arg(t).arg(ready));
+    }
+    m_energyTurns->setText(turns + QStringLiteral("</table>"));
+
+    // Pedido (símbolos do ataque principal) × oferta (Energias do deck)
+    QString types = kTableStart
+                    + QStringLiteral("<tr style='color:%1'><td>%2</td><td align='right'>%3</td>"
+                                     "<td align='right'>%4</td></tr>")
+                          .arg(kMuted, tr("Tipo"), tr("Pedido"), tr("Energias"));
+    const int colorlessIndex = int(domain::ElementType::Colorless);
+    for (const domain::ElementType element : domain::gameElements(domain::Game::Pokemon)) {
+        const int i = int(element);
+        if (i == colorlessIndex || (a.energyDemand[i] == 0 && a.energySupply[i] == 0))
+            continue;
+        const bool missing = a.energyDemand[i] > 0 && a.energySupply[i] == 0;
+        types += QStringLiteral("<tr><td><span style='color:%1'>●</span> %2</td><td align='right'>%3</td>"
+                                "<td align='right' style='color:%4'><b>%5</b></td></tr>")
+                     .arg(elementColor(element).name(), elementName(element).toHtmlEscaped())
+                     .arg(a.energyDemand[i])
+                     .arg(missing ? QStringLiteral("#C62828") : QStringLiteral("inherit"))
+                     .arg(a.energySupply[i]);
+    }
+    types += QStringLiteral("</table>");
+    if (a.energyDemand[colorlessIndex] > 0) {
+        types += QStringLiteral("<div style='color:%1'>%2</div>")
+                     .arg(kMuted, tr("Incolor: %n símbolo(s), pagos com qualquer Energia.", nullptr,
+                                     a.energyDemand[colorlessIndex]));
+    }
+    types += QStringLiteral("<div style='color:%1'>%2</div>")
+                 .arg(kMuted, tr("Pedido: símbolos do ataque principal somados pelas cópias."));
+    m_energyTypes->setText(types);
+
+    // Atacante a atacante
+    QString first = kTableStart
+                    + QStringLiteral("<tr style='color:%1'><td>%2</td><td align='right'>%3</td>"
+                                     "<td align='right'>%4</td><td align='right'>%5</td></tr>")
+                          .arg(kMuted, tr("Pokémon"), tr("Custo"), tr("Turno"), tr("Chance"));
+    for (const analysis::Attacker &attacker : a.attackers) {
+        first += QStringLiteral("<tr><td>%1 <span style='color:%2'>×%3 · %4</span></td>"
+                                "<td align='right'>%5</td><td align='right'>%6º</td>"
+                                "<td align='right'><b>%7</b></td></tr>")
+                     .arg(attacker.name.toHtmlEscaped(), kMuted)
+                     .arg(attacker.copies)
+                     .arg(stageShortName(attacker.stage))
+                     .arg(attacker.cost)
+                     .arg(attacker.firstTurn)
+                     .arg(percent(attacker.readyChance));
+    }
+    m_firstAttacks->setText(first + QStringLiteral("</table>"));
+}
+
+QWidget *DeckAnalysisView::createAttackersPage()
+{
+    QVBoxLayout *body = nullptr;
+    QWidget *content = emptyAndBody(tr("Coloque Pokémon no deck para ver os atacantes e a defesa."),
+                                    &m_attackersEmpty, &m_attackersBody, &body, this);
+
+    body->addWidget(heading(tr("Dano por Energia"), m_attackersBody));
+    m_damageTable = richLabel(QStringLiteral("damageTable"), m_attackersBody);
+    body->addWidget(m_damageTable);
+    body->addWidget(hint(tr("Golpes para nocautear um alvo de 220 HP (Pokémon ex comum) e de 330 HP (ex de "
+                            "Estágio 2), sem fraqueza. \"+\": o dano pode ser maior."),
+                         m_attackersBody));
+
+    body->addWidget(heading(tr("Prêmios"), m_attackersBody));
+    m_prizesLabel = richLabel(QStringLiteral("prizes"), m_attackersBody);
+    body->addWidget(m_prizesLabel);
+
+    body->addWidget(heading(tr("Fraquezas"), m_attackersBody));
+    m_weaknessLayout = new QVBoxLayout;
+    m_weaknessLayout->setSpacing(2);
+    body->addLayout(m_weaknessLayout);
+
+    body->addWidget(heading(tr("Recuo"), m_attackersBody));
+    m_retreatLabel = richLabel(QStringLiteral("retreat"), m_attackersBody);
+    body->addWidget(m_retreatLabel);
+
+    body->addWidget(heading(tr("HP dos Básicos"), m_attackersBody));
+    m_basicHpLabel = richLabel(QStringLiteral("basicHp"), m_attackersBody);
+    body->addWidget(m_basicHpLabel);
+
+    body->addWidget(heading(tr("Linhas de evolução"), m_attackersBody));
+    m_linesLabel = richLabel(QStringLiteral("evolutionLines"), m_attackersBody);
+    body->addWidget(m_linesLabel);
+    return scrollPage(content, this);
+}
+
+void DeckAnalysisView::updateAttackersView()
+{
+    if (!m_attackersBody)
+        return; // Magic: a aba não existe
+    const analysis::DeckAnalysis &a = m_analysis;
+    const bool empty = a.pokemon == 0;
+    m_attackersEmpty->setVisible(empty);
+    m_attackersBody->setVisible(!empty);
+    if (empty)
+        return;
+    const QLocale locale;
+
+    // Dano por Energia, do mais eficiente para o menos
+    QList<analysis::Attacker> byEfficiency = a.attackers;
+    std::stable_sort(byEfficiency.begin(), byEfficiency.end(), [](const auto &x, const auto &y) {
+        return x.damagePerEnergy() > y.damagePerEnergy();
+    });
+    auto hits = [](const analysis::Attacker &attacker, int hp) {
+        const int n = attacker.hitsToKnockOut(hp);
+        return n == 0 ? QStringLiteral("—") : QString::number(n);
+    };
+    QString damage = kTableStart
+                     + QStringLiteral("<tr style='color:%1'><td>%2</td><td align='right'>%3</td>"
+                                      "<td align='right'>%4</td><td align='right'>220</td>"
+                                      "<td align='right'>330</td></tr>")
+                           .arg(kMuted, tr("Pokémon / ataque"), tr("Dano"), tr("Por Energia"));
+    for (const analysis::Attacker &attacker : std::as_const(byEfficiency)) {
+        const QString dmg = attacker.damage > 0
+                                ? QString::number(attacker.damage) + (attacker.damagePlus ? QStringLiteral("+") : QString())
+                                : QStringLiteral("—");
+        damage += QStringLiteral("<tr><td>%1<br><span style='color:%2'>%3 · %4 Energia(s)</span></td>"
+                                 "<td align='right'><b>%5</b></td><td align='right'>%6</td>"
+                                 "<td align='right'>%7</td><td align='right'>%8</td></tr>")
+                      .arg(attacker.name.toHtmlEscaped(), kMuted,
+                           (attacker.attackName.isEmpty() ? tr("Ataque") : attacker.attackName).toHtmlEscaped())
+                      .arg(attacker.cost)
+                      .arg(dmg,
+                           attacker.damage > 0 ? locale.toString(attacker.damagePerEnergy(), 'f', 0)
+                                               : QStringLiteral("—"),
+                           hits(attacker, 220), hits(attacker, 330));
+    }
+    m_damageTable->setText(byEfficiency.isEmpty() ? tr("Nenhum Pokémon com ataque.")
+                                                  : damage + QStringLiteral("</table>"));
+
+    // Prêmios
+    const int singlePrize = a.pokemon - a.multiPrizeCopies;
+    m_prizesLabel->setText(
+        tr("<div>%1 de 1 prêmio · %2 de 2 prêmios · %3 de 3 prêmios</div>"
+           "<div>O oponente precisa de no mínimo <b>%4</b> nocaute(s) para pegar os 6 prêmios.</div>")
+            .arg(singlePrize)
+            .arg(a.multiPrizeCopies - a.threePrizeCopies)
+            .arg(a.threePrizeCopies)
+            .arg(a.minKnockouts));
+
+    // Fraquezas: barra com a parte dos Pokémon fracos a cada tipo
+    clearLayout(m_weaknessLayout);
+    bool anyWeakness = false;
+    for (const domain::ElementType element : domain::gameElements(domain::Game::Pokemon)) {
+        const int count = a.weaknessCount[int(element)];
+        if (count == 0)
+            continue;
+        anyWeakness = true;
+        const double share = double(count) / a.pokemon;
+        m_weaknessLayout->addWidget(meterRow(elementName(element), int(std::lround(share * 100)),
+                                             tr("%1 · %2").arg(count).arg(percent(share)),
+                                             share >= 0.6 ? QColor(0xC6, 0x28, 0x28) : elementColor(element),
+                                             tr("%n Pokémon fraco(s) a %1", nullptr, count).arg(elementName(element)),
+                                             QStringLiteral("weakness:") + domain::elementKey(element),
+                                             m_attackersBody));
+    }
+    if (!anyWeakness)
+        m_weaknessLayout->addWidget(hint(tr("Nenhuma fraqueza informada pela fonte."), m_attackersBody));
+
+    // Recuo
+    m_retreatLabel->setText(tr("<div>Recuo médio <b>%1</b> · %2 Pokémon com recuo 3 ou mais</div>"
+                               "<div style='color:%4'>Cartas de troca no deck: %3</div>")
+                                .arg(locale.toString(a.averageRetreat, 'f', 1))
+                                .arg(a.heavyRetreat)
+                                .arg(a.switchCards)
+                                .arg(kMuted));
+
+    // HP dos Básicos
+    m_basicHpLabel->setText(a.averageBasicHp > 0
+                                ? tr("<div>Média <b>%1</b> · menor %2</div>"
+                                     "<div style='color:%3'>Básicos de pouco HP abrem a partida vulneráveis "
+                                     "a nocautes no 1º ataque do oponente.</div>")
+                                      .arg(locale.toString(a.averageBasicHp, 'f', 0))
+                                      .arg(a.minBasicHp)
+                                      .arg(kMuted)
+                                : tr("HP não informado pela fonte."));
+
+    // Linhas de evolução: Básico-Estágio 1-Estágio 2
+    QString lines;
+    for (const analysis::EvolutionLine &line : a.evolutionLines) {
+        lines += QStringLiteral("<div>%1: <b>%2-%3%4</b></div>")
+                     .arg(line.basic.toHtmlEscaped())
+                     .arg(line.basics)
+                     .arg(line.stage1)
+                     .arg(line.stage2 > 0 ? QStringLiteral("-%1").arg(line.stage2) : QString());
+    }
+    if (lines.isEmpty())
+        lines = tr("<div>Nenhuma linha de evolução no deck.</div>");
+    lines += QStringLiteral("<div style='color:%1'>%2</div>")
+                 .arg(kMuted, a.rareCandy > 0 ? tr("Doce Raro: %1 cópia(s).").arg(a.rareCandy)
+                                              : tr("Sem Doce Raro. Proporção comum: 4-3-2 ou 4-2-3 com Doce Raro."));
+    m_linesLabel->setText(lines);
 }
 
 } // namespace vx::ui

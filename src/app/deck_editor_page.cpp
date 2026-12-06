@@ -507,6 +507,11 @@ QWidget *DeckEditorPage::createStatsPanel()
            tr("Cartas ACE SPEC: máximo de %1 por deck").arg(vx::domain::kMaxAceSpec), false);
     addRow(QStringLiteral("radiant"), kRadiantColor, tr("Radiante"),
            tr("Pokémon Radiantes: máximo de %1 por deck").arg(vx::domain::kMaxRadiant), false);
+    addHeading(tr("Ataques"));
+    addRow(QStringLiteral("averageAttackCost"), QColor(0xF2, 0xB1, 0x1E), tr("Custo médio de ataque"),
+           tr("Energias do ataque principal (o de maior dano) de cada Pokémon, na média das cópias. "
+              "Mais detalhes na aba Energia."),
+           false);
     layout->addLayout(grid);
     }
 
@@ -990,6 +995,12 @@ void DeckEditorPage::updateStats()
                 spells += count;
             setValue(QStringLiteral("averageMana"),
                      spells > 0 ? QLocale().toString(analysis.averageManaValue, 'f', 2) : QStringLiteral("—"));
+        } else {
+            // Custo médio de ataque (Pokémon): ataque principal de cada atacante
+            const vx::analysis::DeckAnalysis &analysis = m_analysisView->analysis();
+            setValue(QStringLiteral("averageAttackCost"),
+                     analysis.attackerCopies > 0 ? QLocale().toString(analysis.averageAttackCost, 'f', 2)
+                                                 : QStringLiteral("—"));
         }
     }
 }

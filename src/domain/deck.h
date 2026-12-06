@@ -2,12 +2,15 @@
 
 #include "domain/card_tags.h"
 
+#include <QByteArray>
 #include <QHash>
 #include <QList>
 #include <QString>
 #include <QStringList>
 #include <QtGlobal>
 
+#include <algorithm>
+#include <bit>
 #include <initializer_list>
 #include <utility>
 
@@ -186,6 +189,29 @@ inline quint16 elementBitFromEnergyName(const QString &name)
     return 0;
 }
 
+// Ataque de um Pokémon, para a análise do deck
+struct DeckAttack
+{
+    QString name;
+    QByteArray cost;         // um byte por símbolo de Energia: int(ElementType)
+    int damage = 0;          // dano base; 0 = sem dano
+    bool damagePlus = false; // "120+", "30×": o dano pode ser maior
+
+    int energyCount() const { return int(cost.size()); }
+    bool operator==(const DeckAttack &) const = default;
+};
+
+// Dano escrito na carta ("120", "120+", "30×", 50) -> dano base e se pode ser maior
+inline void parseAttackDamage(const QString &text, int *damage, bool *plus)
+{
+    int digits = 0;
+    while (digits < text.size() && text.at(digits).isDigit())
+        ++digits;
+    *damage = text.left(digits).toInt();
+    const QString rest = text.mid(digits);
+    *plus = rest.contains(u'+') || rest.contains(u'×') || rest.contains(u'x', Qt::CaseInsensitive);
+}
+
 // Tipo da carta para o deck: grupo + marcas que as regras e as estatísticas usam
 struct DeckCardType
 {
@@ -209,6 +235,13 @@ struct DeckCardType
     quint16 attackElements = 0; // Pokémon: tipos de Energia pedidos nos ataques (sem Incolor)
     QString evolvesFrom;        // Pokémon: nome do estágio anterior, em minúsculas
     QStringList subtypes;       // Magic: subtipos de criatura (tribo), em inglês
+    // Pokémon: ataques, defesa e prêmios
+    QList<DeckAttack> attacks;
+    int hp = 0;              // 0 = não informado
+    int retreat = -1;        // custo de recuo; -1 = não informado
+    quint16 weakness = 0;    // bits de ElementType
+    quint16 resistance = 0;  // bits de ElementType
+    int prizes = 0;          // cartas de prêmio ao ser nocauteado (1, 2 ou 3); 0 = não é Pokémon
 
     bool isStadium() const { return trainer == TrainerKind::Stadium; }
     bool isBasicPokemon() const { return kind == DeckCardKind::Pokemon && stage == PokemonStage::Basic; }
@@ -251,7 +284,33 @@ struct DeckCardFields
     QString evolveFrom;              // nome do estágio anterior
     QList<QStringList> attackCosts;  // custo de cada ataque: ["Fire", "Colorless"]
     QString text;                    // efeitos, habilidades e textos dos ataques juntos
+    QStringList attackNames;         // mesma ordem de attackCosts
+    QStringList attackDamages;       // "120", "30+", "" (sem dano)
+    int hp = 0;
+    int retreat = -1;
+    QStringList weaknesses;  // tipos: "Fire"/"Fogo"
+    QStringList resistances;
+    QString suffix;          // "ex", "EX", "GX", "V", "VMAX", "VSTAR"... (quando a fonte informa)
 };
+
+// Cartas de prêmio que o Pokémon dá ao ser nocauteado: pelo sufixo, estágio
+// ou nome (ex, EX, GX, V, VSTAR = 2; VMAX, V-UNION, TAG TEAM = 3)
+inline int pokemonPrizes(const QString &name, const QString &stage, const QString &suffix)
+{
+    const QString all = (suffix + u' ' + stage + u' ' + name).toUpper();
+    if (all.contains(QLatin1String("VMAX")) || all.contains(QLatin1String("V-UNION"))
+        || all.contains(QLatin1String("TAG TEAM")) || (name.contains(u'&') && all.contains(QLatin1String("GX"))))
+        return 3;
+    const QString n = name.trimmed();
+    const QString s = suffix.trimmed().toUpper();
+    if (s == QLatin1String("EX") || s == QLatin1String("GX") || s == QLatin1String("V") || s == QLatin1String("VSTAR")
+        || stage.compare(QLatin1String("VSTAR"), Qt::CaseInsensitive) == 0
+        || n.endsWith(QLatin1String(" ex"), Qt::CaseInsensitive) || n.endsWith(QLatin1String("-EX"))
+        || n.endsWith(QLatin1String("-GX")) || n.endsWith(QLatin1String(" GX")) || n.endsWith(QLatin1String(" V"))
+        || n.endsWith(QLatin1String(" VSTAR")))
+        return 2;
+    return 1;
+}
 
 inline Legality legalityFrom(int value)
 {
@@ -312,12 +371,29 @@ inline DeckCardType classifyDeckCard(const DeckCardFields &fields)
     if (type.kind == DeckCardKind::Pokemon) {
         type.evolvesFrom = fields.evolveFrom.trimmed().toLower();
         const quint16 colorless = elementBit(ElementType::Colorless);
-        for (const QStringList &cost : fields.attackCosts) {
+        for (qsizetype i = 0; i < fields.attackCosts.size(); ++i) {
+            const QStringList &cost = fields.attackCosts.at(i);
             if (type.attackCost < 0 || cost.size() < type.attackCost)
                 type.attackCost = int(cost.size());
-            for (const QString &element : cost)
-                type.attackElements |= elementBitFromName(element) & ~colorless;
+            DeckAttack attack;
+            attack.name = fields.attackNames.value(i);
+            for (const QString &element : cost) {
+                const quint16 bit = elementBitFromName(element);
+                type.attackElements |= bit & ~colorless;
+                // Símbolo desconhecido conta como Incolor (qualquer Energia)
+                const int index = bit ? int(std::countr_zero(bit)) : int(ElementType::Colorless);
+                attack.cost.append(char(index));
+            }
+            parseAttackDamage(fields.attackDamages.value(i), &attack.damage, &attack.damagePlus);
+            type.attacks << attack;
         }
+        type.hp = fields.hp;
+        type.retreat = fields.retreat;
+        for (const QString &element : fields.weaknesses)
+            type.weakness |= elementBitFromName(element);
+        for (const QString &element : fields.resistances)
+            type.resistance |= elementBitFromName(element);
+        type.prizes = pokemonPrizes(fields.name, fields.stage, fields.suffix);
     }
     return type;
 }
@@ -352,6 +428,17 @@ inline void mergeDeckCardType(DeckCardType &into, const DeckCardType &other)
         into.evolvesFrom = other.evolvesFrom;
     if (into.subtypes.isEmpty())
         into.subtypes = other.subtypes;
+    if (into.attacks.isEmpty())
+        into.attacks = other.attacks;
+    if (into.hp <= 0)
+        into.hp = other.hp;
+    if (into.retreat < 0)
+        into.retreat = other.retreat;
+    if (into.weakness == 0)
+        into.weakness = other.weakness;
+    if (into.resistance == 0)
+        into.resistance = other.resistance;
+    into.prizes = std::max(into.prizes, other.prizes); // nome traduzido pode esconder o "ex"
     merge(&into.standard, other.standard);
     merge(&into.expanded, other.expanded);
     for (auto it = other.otherFormats.cbegin(); it != other.otherFormats.cend(); ++it) {

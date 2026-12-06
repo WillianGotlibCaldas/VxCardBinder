@@ -387,6 +387,7 @@ private slots:
     {
         ui::DeckAnalysisView view(domain::Game::Magic, new QWidget);
         QCOMPARE(view.count(), 5);
+        QCOMPARE(view.tabIndex(ui::DeckAnalysisView::EnergyTab), -1);
         QCOMPARE(view.tabText(view.tabIndex(ui::DeckAnalysisView::CurveTab)), QStringLiteral("Curva"));
         QCOMPARE(view.tabIndex(ui::DeckAnalysisView::CurveTab), 2); // logo depois da Avaliação
 
@@ -455,8 +456,12 @@ private slots:
         auto *view = page.findChild<ui::DeckAnalysisView *>(QStringLiteral("deckAnalysis"));
         QVERIFY(view);
         QCOMPARE(view->tabText(view->tabIndex(ui::DeckAnalysisView::SummaryTab)), QStringLiteral("Resumo"));
-        QCOMPARE(view->count(), 4); // aba Curva só em Magic
+        QCOMPARE(view->count(), 6); // Pokémon: Energia e Atacantes; Curva só em Magic
         QCOMPARE(view->tabIndex(ui::DeckAnalysisView::CurveTab), -1);
+        QCOMPARE(view->tabText(view->tabIndex(ui::DeckAnalysisView::EnergyTab)), QStringLiteral("Energia"));
+        QCOMPARE(view->tabIndex(ui::DeckAnalysisView::EnergyTab), 2); // logo depois da Avaliação
+        QCOMPARE(view->tabIndex(ui::DeckAnalysisView::AttackersTab), 3);
+        QVERIFY(page.findChild<QLabel *>(QStringLiteral("stat:averageAttackCost")));
         QVERIFY(!page.findChild<QLabel *>(QStringLiteral("stat:averageMana")));
         QCOMPARE(view->analysis().total, 0);
 
