@@ -48,6 +48,7 @@ namespace {
 
 constexpr int kSetIdRole = Qt::UserRole + 1;
 constexpr int kSetSymbolRole = Qt::UserRole + 2; // CardSet::symbolUrl
+constexpr int kSetSearchRole = Qt::UserRole + 3; // nome, série e código, sem acentos (searchKey)
 constexpr int kSetIconSize = 20;
 
 } // namespace
@@ -134,7 +135,45 @@ MainWindow::MainWindow(const vx::foundation::LibraryInfo &library,
     cardsLayout->addWidget(m_view, 1);
     setCardViewMode(CardViewMode::Thumbnails);
 
-    m_collectionPage->addWidget(m_setTree);
+    // Busca no topo do menu de coleções: filtra a lista pelo nome (também série
+    // e código), sem diferenciar maiúsculas nem acentos
+    auto *setsPane = new QWidget(this);
+    auto *setsLayout = new QVBoxLayout(setsPane);
+    setsLayout->setContentsMargins(0, 0, 0, 0);
+    setsLayout->setSpacing(4);
+    m_setSearch = new QLineEdit(setsPane);
+    m_setSearch->setObjectName(QStringLiteral("setSearch"));
+    m_setSearch->setPlaceholderText(tr("Buscar coleção..."));
+    m_setSearch->setClearButtonEnabled(true);
+    m_setSearch->setToolTip(tr("Digite parte do nome, da série ou do código da coleção.\n"
+                               "Enter abre a primeira encontrada; Esc limpa a busca."));
+    m_setSearchTimer = new QTimer(this);
+    m_setSearchTimer->setSingleShot(true);
+    m_setSearchTimer->setInterval(150); // Magic tem milhares de coleções: espera parar de digitar
+    connect(m_setSearchTimer, &QTimer::timeout, this, &MainWindow::updateSetVisibility);
+    connect(m_setSearch, &QLineEdit::textChanged, m_setSearchTimer, qOverload<>(&QTimer::start));
+    connect(m_setSearch, &QLineEdit::returnPressed, this, [this] {
+        m_setSearchTimer->stop();
+        updateSetVisibility();
+        for (int i = 1; i < m_setTree->topLevelItemCount(); ++i) {
+            QTreeWidgetItem *item = m_setTree->topLevelItem(i);
+            if (!item->isHidden()) {
+                m_setTree->setCurrentItem(item);
+                m_setTree->scrollToItem(item);
+                m_setTree->setFocus();
+                break;
+            }
+        }
+    });
+    auto *clearSearch = new QAction(m_setSearch);
+    clearSearch->setShortcut(Qt::Key_Escape);
+    clearSearch->setShortcutContext(Qt::WidgetShortcut);
+    connect(clearSearch, &QAction::triggered, m_setSearch, &QLineEdit::clear);
+    m_setSearch->addAction(clearSearch);
+    setsLayout->addWidget(m_setSearch);
+    setsLayout->addWidget(m_setTree, 1);
+
+    m_collectionPage->addWidget(setsPane);
     m_collectionPage->addWidget(cardsPane);
     m_collectionPage->setStretchFactor(0, 0);
     m_collectionPage->setStretchFactor(1, 1);
@@ -257,21 +296,36 @@ void MainWindow::updateSetVisibility()
 {
     // Coleções em que o usuário tem ao menos uma carta
     const QSet<QString> owned = m_editingCollection ? QSet<QString>() : m_model->ownedSetIds();
+    // Busca do menu: todas as palavras digitadas precisam aparecer
+    const QStringList words =
+        m_setSearch ? vx::domain::searchKey(m_setSearch->text()).split(u' ', Qt::SkipEmptyParts) : QStringList();
 
     // "Todas" (primeiro item) fica sempre à vista. Só mexe no que muda: cada
     // setHidden refaz o leiaute do menu (milhares de coleções em Magic)
     m_setTree->setUpdatesEnabled(false);
+    bool currentNotOwned = false;
     for (int i = 1; i < m_setTree->topLevelItemCount(); ++i) {
         QTreeWidgetItem *item = m_setTree->topLevelItem(i);
-        const bool hidden = !m_editingCollection && !owned.contains(item->data(0, kSetIdRole).toString());
+        const bool notOwned = !m_editingCollection && !owned.contains(item->data(0, kSetIdRole).toString());
+        bool matches = true;
+        if (!words.isEmpty()) {
+            const QString key = item->data(0, kSetSearchRole).toString();
+            for (const QString &word : words)
+                matches = matches && key.contains(word);
+        }
+        const bool hidden = notOwned || !matches;
         if (item->isHidden() != hidden)
             item->setHidden(hidden);
+        if (notOwned && item == m_setTree->currentItem())
+            currentNotOwned = true;
     }
     m_setTree->setUpdatesEnabled(true);
 
-    // Coleção aberta sumiu do menu: mostra "Todas"
+    // Coleção aberta sumiu do menu por não ter cartas do usuário: mostra
+    // "Todas". Escondida só pela busca, continua aberta (as cartas não somem
+    // enquanto se digita).
     QTreeWidgetItem *current = m_setTree->currentItem();
-    if ((!current || current->isHidden()) && m_setTree->topLevelItemCount() > 0) {
+    if ((!current || currentNotOwned) && m_setTree->topLevelItemCount() > 0) {
         m_setTree->setCurrentItem(m_setTree->topLevelItem(0));
         m_setTree->scrollToTop();
     }
@@ -633,6 +687,8 @@ void MainWindow::rebuildSetTree(const QList<vx::domain::CardSet> &sets)
         auto *item = new QTreeWidgetItem(m_setTree, {set.name, formatReleaseMonth(set.releaseDate)});
         item->setData(0, kSetIdRole, set.id);
         item->setData(0, kSetSymbolRole, set.symbolUrl);
+        item->setData(0, kSetSearchRole,
+                      vx::domain::searchKey(set.name + u' ' + set.serieName + u' ' + set.id));
         applySetIcon(item);
         item->setToolTip(0, set.serieName.isEmpty() ? set.name : set.name + u"\n" + set.serieName);
         item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
