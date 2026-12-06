@@ -245,6 +245,104 @@ private slots:
         QCOMPARE(analysis::analyzeDeck(even, domain::Game::Magic, rules).medianManaValue, 1.5);
     }
 
+    void pokemonEnergyAndAttackers()
+    {
+        // Campos como vêm da fonte: ataques, HP, recuo, fraqueza e sufixo
+        auto card = [](const QString &name, const QString &stage, const QString &from, int hp, int retreat,
+                       const QList<QStringList> &costs, const QStringList &damages, const QString &weakness) {
+            domain::DeckCardFields f;
+            f.category = QStringLiteral("Pokemon");
+            f.stage = stage;
+            f.name = name;
+            f.evolveFrom = from;
+            f.types = {QStringLiteral("Fire")};
+            f.hp = hp;
+            f.retreat = retreat;
+            f.attackCosts = costs;
+            f.attackDamages = damages;
+            for (qsizetype i = 0; i < costs.size(); ++i)
+                f.attackNames << QStringLiteral("Ataque %1").arg(i + 1);
+            f.weaknesses = {weakness};
+            return domain::classifyDeckCard(f);
+        };
+        const QStringList fire1{QStringLiteral("Fire")};
+        const QStringList fire3{QStringLiteral("Fire"), QStringLiteral("Fire"), QStringLiteral("Colorless")};
+        const domain::DeckCardType charmander =
+            card(QStringLiteral("Charmander"), QStringLiteral("Basic"), {}, 70, 1, {fire1}, {QStringLiteral("20")},
+                 QStringLiteral("Water"));
+        const domain::DeckCardType charmeleon =
+            card(QStringLiteral("Charmeleon"), QStringLiteral("Stage1"), QStringLiteral("Charmander"), 100, 2,
+                 {fire1}, {QStringLiteral("50")}, QStringLiteral("Water"));
+        // Dois ataques: o principal é o de maior dano (180+, 3 Energias)
+        const domain::DeckCardType charizard =
+            card(QStringLiteral("Charizard ex"), QStringLiteral("Stage2"), QStringLiteral("Charmeleon"), 330, 2,
+                 {fire1, fire3}, {QStringLiteral("30"), QStringLiteral("180+")}, QStringLiteral("Water"));
+        QCOMPARE(charizard.prizes, 2);
+        QCOMPARE(charizard.attacks.size(), 2);
+        QCOMPARE(charizard.attacks.at(1).damage, 180);
+        QVERIFY(charizard.attacks.at(1).damagePlus);
+        QCOMPARE(charizard.weakness, kWater);
+        QCOMPARE(charmander.prizes, 1);
+
+        domain::DeckCardType energy;
+        energy.kind = DeckCardKind::Energy;
+        energy.basicEnergy = true;
+        energy.elements = kFire;
+        const QList<analysis::DeckEntry> entries{
+            {QStringLiteral("a"), QStringLiteral("Charmander"), 4, charmander},
+            {QStringLiteral("b"), QStringLiteral("Charmeleon"), 3, charmeleon},
+            {QStringLiteral("c"), QStringLiteral("Charizard ex"), 2, charizard},
+            {QStringLiteral("e"), QStringLiteral("Fire Energy"), 10, energy}};
+        const domain::DeckRules rules = domain::deckRules(domain::Game::Pokemon, domain::DeckFormat::Standard);
+        const analysis::DeckAnalysis a = analysis::analyzeDeck(entries, domain::Game::Pokemon, rules);
+
+        QCOMPARE(a.attackers.size(), 3);
+        QCOMPARE(a.attackerCopies, 9);
+        QCOMPARE(a.attackCostCurve[1], 7);
+        QCOMPARE(a.attackCostCurve[3], 2);
+        QCOMPARE(a.averageAttackCost, (7 * 1 + 2 * 3) / 9.0);
+        QCOMPARE(a.energyDemand[int(ElementType::Fire)], 7 + 2 * 2);
+        QCOMPARE(a.energyDemand[int(ElementType::Colorless)], 2);
+        QCOMPARE(a.energySupply[int(ElementType::Fire)], 10);
+        QVERIFY(a.energyByTurn[0] > a.energyByTurn[3]); // mais Energias pedidas, menor a chance
+
+        const analysis::Attacker &zard = a.attackers.last(); // ordenados por custo
+        QCOMPARE(zard.name, QStringLiteral("Charizard ex"));
+        QCOMPARE(zard.cost, 3);
+        QCOMPARE(zard.damage, 180);
+        QCOMPARE(zard.firstTurn, 3); // Estágio 2 sem Doce Raro
+        QCOMPARE(zard.hitsToKnockOut(330), 2);
+        QCOMPARE(a.attackers.first().firstTurn, 2); // ninguém ataca no 1º turno jogando primeiro
+
+        QCOMPARE(a.multiPrizeCopies, 2);
+        QCOMPARE(a.minKnockouts, 4); // 2 + 2 + 1 + 1
+        QCOMPARE(a.weaknessCount[int(ElementType::Water)], 9);
+        QVERIFY(hasFinding(a, QStringLiteral("Fraqueza compartilhada: Água")));
+        QCOMPARE(a.averageRetreat, (4 * 1 + 3 * 2 + 2 * 2) / 9.0);
+        QCOMPARE(a.averageBasicHp, 70.0);
+        QCOMPARE(a.evolutionLines.size(), 1);
+        QCOMPARE(a.evolutionLines.first().basics, 4);
+        QCOMPARE(a.evolutionLines.first().stage1, 3);
+        QCOMPARE(a.evolutionLines.first().stage2, 2);
+    }
+
+    void attackDamageText()
+    {
+        int damage = 0;
+        bool plus = false;
+        domain::parseAttackDamage(QStringLiteral("120"), &damage, &plus);
+        QCOMPARE(damage, 120);
+        QVERIFY(!plus);
+        domain::parseAttackDamage(QStringLiteral("30×"), &damage, &plus);
+        QCOMPARE(damage, 30);
+        QVERIFY(plus);
+        domain::parseAttackDamage(QString(), &damage, &plus);
+        QCOMPARE(damage, 0);
+        QCOMPARE(domain::pokemonPrizes(QStringLiteral("Mewtwo VMAX"), QStringLiteral("VMAX"), {}), 3);
+        QCOMPARE(domain::pokemonPrizes(QStringLiteral("Arceus VSTAR"), QStringLiteral("VSTAR"), {}), 2);
+        QCOMPARE(domain::pokemonPrizes(QStringLiteral("Pikachu"), QStringLiteral("Basic"), {}), 1);
+    }
+
     void pokemonEvolutionAndEnergy()
     {
         const domain::DeckRules rules = domain::deckRules(domain::Game::Pokemon, domain::DeckFormat::Standard);

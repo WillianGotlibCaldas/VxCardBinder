@@ -55,6 +55,35 @@ struct Score
 // Índices de cor de Magic nos vetores por cor
 enum MagicColor { White, Blue, Black, Red, Green, MagicColorCount };
 
+// Pokémon com ataque: ataque principal (maior dano; empate, o mais barato)
+struct Attacker
+{
+    QString name;
+    int copies = 0;
+    domain::PokemonStage stage = domain::PokemonStage::None;
+    int hp = 0;
+    int prizes = 1;
+    QString attackName;
+    int cost = 0;            // Energias do ataque principal
+    int damage = 0;          // dano base
+    bool damagePlus = false; // pode causar mais que o dano base
+    int firstTurn = 0;       // turno mais cedo para atacar, jogando primeiro, sem aceleração
+    double readyChance = 0;  // chance de ter as Energias até esse turno
+
+    double damagePerEnergy() const { return cost > 0 ? double(damage) / cost : double(damage); }
+    // Golpes para nocautear um alvo com `targetHp` (0 = não causa dano)
+    int hitsToKnockOut(int targetHp) const { return damage > 0 ? (targetHp + damage - 1) / damage : 0; }
+};
+
+// Linha de evolução: Básico e quantas cartas de cada estágio
+struct EvolutionLine
+{
+    QString basic;
+    int basics = 0;
+    int stage1 = 0;
+    int stage2 = 0;
+};
+
 struct DeckAnalysis
 {
     domain::Game game = domain::Game::Pokemon;
@@ -88,6 +117,29 @@ struct DeckAnalysis
     quint16 attackNeeds = 0; // tipos de Energia pedidos pelos ataques
     quint16 energyTypes = 0; // tipos de Energia que o deck tem
     QList<domain::ElementType> missingEnergy;
+
+    // Pokémon: Energia (aba Energia)
+    QList<Attacker> attackers;                // ordenados por custo, depois por nome
+    int attackerCopies = 0;                   // cópias de Pokémon com ataque
+    std::array<int, 5> attackCostCurve{};     // cópias de atacantes por custo; 4 = 4+
+    double averageAttackCost = 0;             // do ataque principal, pelas cópias
+    std::array<int, domain::kElementTypeCount> energyDemand{}; // símbolos pedidos (ataque principal × cópias)
+    std::array<int, domain::kElementTypeCount> energySupply{}; // Energias do deck que geram o tipo
+    int energyAccelerators = 0;               // cartas que aceleram Energia
+    std::array<double, 4> energyByTurn{};     // [t-1]: chance de ter t Energias até o turno t
+
+    // Pokémon: atacantes e defesa (aba Atacantes)
+    int multiPrizeCopies = 0;  // cópias que dão 2 ou 3 prêmios
+    int threePrizeCopies = 0;  // cópias que dão 3 prêmios
+    int minKnockouts = 0;      // nocautes que o oponente precisa, no pior caso, para os 6 prêmios
+    std::array<int, domain::kElementTypeCount> weaknessCount{}; // cópias de Pokémon fracos a cada tipo
+    double averageRetreat = 0;
+    int heavyRetreat = 0;      // cópias com recuo 3 ou mais
+    int switchCards = 0;
+    double averageBasicHp = 0;
+    int minBasicHp = 0;
+    QList<EvolutionLine> evolutionLines; // só linhas com evolução no deck
+    int rareCandy = 0;
 
     QList<Finding> findings;
     QList<Probability> probabilities;

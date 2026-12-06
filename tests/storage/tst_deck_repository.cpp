@@ -519,6 +519,39 @@ private slots:
         QCOMPARE(types.value(QStringLiteral("sv1-8")).elements, domain::elementBit(domain::ElementType::Water));
     }
 
+    // Ataques, HP, recuo, fraqueza e sufixo do JSON do TCGdex; leitura por ids
+    void loadsPokemonBattleFields()
+    {
+        domain::CardSet set;
+        set.language = QStringLiteral("en");
+        set.id = QStringLiteral("sv3");
+        set.name = QStringLiteral("Obsidian Flames");
+        storage::CatalogRepository catalog(m_db.connection());
+        QVERIFY2(catalog.upsertSets({set}), qPrintable(catalog.lastError()));
+        QSqlQuery query(m_db.connection());
+        QVERIFY(query.exec(QStringLiteral(
+            "INSERT INTO cards (language, id, set_id, local_id, name, category, source_data) VALUES "
+            "('en', 'sv3-125', 'sv3', '125', 'Charizard ex', 'Pokemon', "
+            "'{\"stage\":\"Stage2\",\"hp\":330,\"retreat\":2,\"suffix\":\"EX\",\"types\":[\"Darkness\"],"
+            "\"weaknesses\":[{\"type\":\"Grass\",\"value\":\"×2\"}],"
+            "\"attacks\":[{\"name\":\"Burning Darkness\",\"cost\":[\"Fire\",\"Fire\"],\"damage\":\"180+\"}]}')")));
+
+        storage::DeckRepository repo(m_db.connection());
+        const domain::DeckCardTypes some = repo.loadCardTypes(QStringList{QStringLiteral("sv3-125")});
+        QCOMPARE(some.size(), 1);
+        const domain::DeckCardType zard = some.value(QStringLiteral("sv3-125"));
+        QCOMPARE(zard.hp, 330);
+        QCOMPARE(zard.retreat, 2);
+        QCOMPARE(zard.prizes, 2);
+        QCOMPARE(zard.weakness, domain::elementBit(domain::ElementType::Grass));
+        QCOMPARE(zard.attacks.size(), 1);
+        QCOMPARE(zard.attacks.first().name, QStringLiteral("Burning Darkness"));
+        QCOMPARE(zard.attacks.first().energyCount(), 2);
+        QCOMPARE(zard.attacks.first().damage, 180);
+        QVERIFY(zard.attacks.first().damagePlus);
+        QVERIFY(repo.loadCardTypes(QStringList{}).isEmpty());
+    }
+
 private:
     storage::Database m_db{QStringLiteral("tst_deck_repository")};
 };

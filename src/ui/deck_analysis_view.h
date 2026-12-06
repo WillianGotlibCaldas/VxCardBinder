@@ -57,7 +57,8 @@ public:
 
     // Abas. CurveTab só existe em Magic, logo depois da Avaliação: a posição
     // de cada aba vem de tabIndex() (-1 = aba ausente neste jogo).
-    enum Tab { SummaryTab, EvaluationTab, CurveTab, SimulationTab, SuggestionsTab, TabCount };
+    // EnergyTab e AttackersTab só existem em Pokémon.
+    enum Tab { SummaryTab, EvaluationTab, CurveTab, EnergyTab, AttackersTab, SimulationTab, SuggestionsTab, TabCount };
     int tabIndex(Tab tab) const;
 
 signals:
@@ -68,8 +69,12 @@ private:
     QWidget *createSimulationPage();
     QWidget *createSuggestionsPage();
     QWidget *createCurvePage();
+    QWidget *createEnergyPage();
+    QWidget *createAttackersPage();
     void updateEvaluation();
     void updateCurveView();
+    void updateEnergyView();
+    void updateAttackersView();
     void updateSimulationView();
     void updateSuggestionsView();
     void onTabChanged(int index);
@@ -117,6 +122,26 @@ private:
     BarChart *m_creatureCurveChart = nullptr;
     QLabel *m_curveTable = nullptr;
     QLabel *m_curveByType = nullptr;
+
+    // Energia (Pokémon)
+    QLabel *m_energyEmpty = nullptr;
+    QWidget *m_energyBody = nullptr;
+    QLabel *m_energyAverage = nullptr;
+    QLabel *m_energySummary = nullptr;
+    BarChart *m_attackCostChart = nullptr;
+    QLabel *m_energyTurns = nullptr;
+    QLabel *m_energyTypes = nullptr;
+    QLabel *m_firstAttacks = nullptr;
+
+    // Atacantes (Pokémon)
+    QLabel *m_attackersEmpty = nullptr;
+    QWidget *m_attackersBody = nullptr;
+    QLabel *m_damageTable = nullptr;
+    QLabel *m_prizesLabel = nullptr;
+    QVBoxLayout *m_weaknessLayout = nullptr;
+    QLabel *m_retreatLabel = nullptr;
+    QLabel *m_basicHpLabel = nullptr;
+    QLabel *m_linesLabel = nullptr;
 
     // Sugestões
     QCheckBox *m_onlyOwned = nullptr;

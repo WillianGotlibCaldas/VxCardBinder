@@ -271,6 +271,208 @@ void analyzeMagic(const QList<DeckEntry> &entries, const domain::DeckRules &rule
                       QStringLiteral("Quanto as cartas seguem um mesmo tema ou tribo")};
 }
 
+// Energia, atacantes e defesa dos Pokémon (abas Energia e Atacantes).
+// `n`: tamanho do deck para as probabilidades.
+void analyzePokemonPlay(const QList<DeckEntry> &entries, int n, int switchCards, DeckAnalysis &a)
+{
+    a.switchCards = switchCards;
+    a.energyAccelerators = a.tagCount[int(CardTag::Ramp)];
+    for (const DeckEntry &e : entries) {
+        const QString lower = e.name.toLower();
+        if (e.type.kind == DeckCardKind::Trainer
+            && (lower.contains(QLatin1String("rare candy")) || lower.contains(QLatin1String("doce raro"))))
+            a.rareCandy += e.quantity;
+    }
+    // Turno mais cedo em que o estágio entra em jogo (ninguém evolui no 1º turno)
+    auto stageTurn = [&a](PokemonStage stage) {
+        switch (stage) {
+        case PokemonStage::Stage1:
+        case PokemonStage::Other:
+            return 2;
+        case PokemonStage::Stage2:
+            return a.rareCandy > 0 ? 2 : 3;
+        default:
+            return 1;
+        }
+    };
+
+    int costSum = 0;
+    int retreatSum = 0;
+    int retreatCount = 0;
+    int basicHpSum = 0;
+    int basicHpCount = 0;
+    QList<int> prizeCopies; // um por cópia de Pokémon
+    QHash<QString, QString> displayName; // nome em minúsculas -> como está no deck
+    QHash<QString, int> copiesByName;
+    QHash<QString, PokemonStage> stageByName;
+    QHash<QString, QString> fromByName;
+    for (const DeckEntry &e : entries) {
+        const domain::DeckCardType &t = e.type;
+        const int q = e.quantity;
+        if (t.kind == DeckCardKind::Energy) {
+            for (int i = 0; i < domain::kElementTypeCount; ++i) {
+                if (t.elements & (1 << i))
+                    a.energySupply[i] += q;
+            }
+            continue;
+        }
+        if (t.kind != DeckCardKind::Pokemon)
+            continue;
+
+        const QString key = e.name.trimmed().toLower();
+        displayName.insert(key, e.name.trimmed());
+        copiesByName[key] += q;
+        stageByName.insert(key, t.stage);
+        fromByName.insert(key, t.evolvesFrom);
+
+        for (int i = 0; i < domain::kElementTypeCount; ++i) {
+            if (t.weakness & (1 << i))
+                a.weaknessCount[i] += q;
+        }
+        if (t.retreat >= 0) {
+            retreatSum += t.retreat * q;
+            retreatCount += q;
+            if (t.retreat >= 3)
+                a.heavyRetreat += q;
+        }
+        if (t.stage == PokemonStage::Basic && t.hp > 0) {
+            basicHpSum += t.hp * q;
+            basicHpCount += q;
+            a.minBasicHp = a.minBasicHp == 0 ? t.hp : std::min(a.minBasicHp, t.hp);
+        }
+        const int prizes = std::max(t.prizes, 1);
+        if (prizes >= 2)
+            a.multiPrizeCopies += q;
+        if (prizes >= 3)
+            a.threePrizeCopies += q;
+        for (int c = 0; c < q; ++c)
+            prizeCopies << prizes;
+
+        if (t.attacks.isEmpty())
+            continue;
+        // Ataque principal: maior dano; empate, o mais barato
+        const domain::DeckAttack *main = &t.attacks.first();
+        for (const domain::DeckAttack &attack : t.attacks) {
+            if (attack.damage > main->damage
+                || (attack.damage == main->damage && attack.energyCount() < main->energyCount()))
+                main = &attack;
+        }
+        Attacker attacker;
+        attacker.name = e.name;
+        attacker.copies = q;
+        attacker.stage = t.stage;
+        attacker.hp = t.hp;
+        attacker.prizes = prizes;
+        attacker.attackName = main->name;
+        attacker.cost = main->energyCount();
+        attacker.damage = main->damage;
+        attacker.damagePlus = main->damagePlus;
+        // Jogando primeiro não se ataca no 1º turno; uma Energia ligada por turno
+        attacker.firstTurn = std::max({2, attacker.cost, stageTurn(t.stage)});
+        attacker.readyChance = attacker.cost == 0
+                                   ? 1.0
+                                   : hypergeometricAtLeast(n, a.energies, 7 + attacker.firstTurn - 1, attacker.cost);
+        a.attackers << attacker;
+        a.attackerCopies += q;
+        costSum += attacker.cost * q;
+        a.attackCostCurve[std::min(attacker.cost, 4)] += q;
+        for (const char symbol : main->cost) {
+            if (int(symbol) >= 0 && int(symbol) < domain::kElementTypeCount)
+                a.energyDemand[int(symbol)] += q;
+        }
+    }
+    std::sort(a.attackers.begin(), a.attackers.end(), [](const Attacker &x, const Attacker &y) {
+        return x.cost != y.cost ? x.cost < y.cost : x.name.localeAwareCompare(y.name) < 0;
+    });
+    a.averageAttackCost = a.attackerCopies > 0 ? double(costSum) / a.attackerCopies : 0.0;
+    a.averageRetreat = retreatCount > 0 ? double(retreatSum) / retreatCount : 0.0;
+    a.averageBasicHp = basicHpCount > 0 ? double(basicHpSum) / basicHpCount : 0.0;
+    for (int t = 1; t <= int(a.energyByTurn.size()); ++t)
+        a.energyByTurn[t - 1] = hypergeometricAtLeast(n, a.energies, 7 + t - 1, t);
+
+    // Pior caso dos prêmios: o oponente nocauteia primeiro os que valem mais
+    std::sort(prizeCopies.begin(), prizeCopies.end(), std::greater<int>());
+    int taken = 0;
+    for (const int prizes : std::as_const(prizeCopies)) {
+        if (taken >= 6)
+            break;
+        taken += prizes;
+        ++a.minKnockouts;
+    }
+
+    // Linhas de evolução: Básico -> Estágio 1 -> Estágio 2, pelos nomes
+    for (auto it = stageByName.cbegin(); it != stageByName.cend(); ++it) {
+        if (it.value() != PokemonStage::Basic)
+            continue;
+        EvolutionLine line;
+        line.basic = displayName.value(it.key());
+        line.basics = copiesByName.value(it.key());
+        QStringList stage1Names;
+        for (auto s = fromByName.cbegin(); s != fromByName.cend(); ++s) {
+            if (s.value() == it.key() && stageByName.value(s.key()) != PokemonStage::Basic) {
+                stage1Names << s.key();
+                line.stage1 += copiesByName.value(s.key());
+            }
+        }
+        for (auto s = fromByName.cbegin(); s != fromByName.cend(); ++s) {
+            if (stage1Names.contains(s.value()))
+                line.stage2 += copiesByName.value(s.key());
+        }
+        if (line.stage1 + line.stage2 > 0)
+            a.evolutionLines << line;
+    }
+    std::sort(a.evolutionLines.begin(), a.evolutionLines.end(), [](const EvolutionLine &x, const EvolutionLine &y) {
+        return x.basic.localeAwareCompare(y.basic) < 0;
+    });
+
+    // ---- Pontos fortes e fracos ----
+    int worstWeakness = -1;
+    for (int i = 0; i < domain::kElementTypeCount; ++i) {
+        if (worstWeakness < 0 || a.weaknessCount[i] > a.weaknessCount[worstWeakness])
+            worstWeakness = i;
+    }
+    if (a.pokemon >= 4 && worstWeakness >= 0 && a.weaknessCount[worstWeakness] * 10 >= a.pokemon * 6) {
+        a.findings << Finding{Severity::Warning,
+                              QStringLiteral("Fraqueza compartilhada: %1")
+                                  .arg(elementDisplayName(ElementType(worstWeakness))),
+                              QStringLiteral("%1 dos seus Pokémon são fracos a %2. Um oponente desse tipo causa "
+                                             "o dobro de dano em quase todos.")
+                                  .arg(percent(double(a.weaknessCount[worstWeakness]) / a.pokemon),
+                                       elementDisplayName(ElementType(worstWeakness)))};
+    }
+    if (a.attackerCopies > 0 && a.averageAttackCost >= 3 && a.energies + a.energyAccelerators < 12) {
+        a.findings << Finding{Severity::Warning,
+                              QStringLiteral("Ataques caros para as Energias do deck"),
+                              QStringLiteral("Custo médio de ataque %1 com %2 Energias e %3 aceleradores: os "
+                                             "atacantes demoram a ficar prontos.")
+                                  .arg(a.averageAttackCost, 0, 'f', 1)
+                                  .arg(a.energies)
+                                  .arg(a.energyAccelerators)};
+    }
+    if (a.heavyRetreat > 0 && switchCards > 0 && switchCards < 2) {
+        a.findings << Finding{Severity::Info, QStringLiteral("Recuo caro com pouca troca"),
+                              QStringLiteral("%1 Pokémon com recuo 3 ou mais e só 1 carta de troca.")
+                                  .arg(a.heavyRetreat)};
+    }
+    if (a.multiPrizeCopies > 0 && a.minKnockouts <= 3) {
+        a.findings << Finding{Severity::Info,
+                              QStringLiteral("Bastam %1 nocautes para o oponente vencer").arg(a.minKnockouts),
+                              QStringLiteral("Com %1 cópia(s) de Pokémon de 2 ou 3 prêmios, cada nocaute pesa mais. "
+                                             "Proteja os atacantes ou misture Pokémon de 1 prêmio.")
+                                  .arg(a.multiPrizeCopies)};
+    }
+    for (const EvolutionLine &line : std::as_const(a.evolutionLines)) {
+        if (line.stage2 > 0 && line.stage1 < 2 && a.rareCandy == 0) {
+            a.findings << Finding{Severity::Info, QStringLiteral("Linha fina: %1").arg(line.basic),
+                                  QStringLiteral("%1-%2-%3 sem Doce Raro: com só %2 Estágio 1, o Estágio 2 "
+                                                 "costuma travar.")
+                                      .arg(line.basics)
+                                      .arg(line.stage1)
+                                      .arg(line.stage2)};
+        }
+    }
+}
+
 void analyzePokemon(const QList<DeckEntry> &entries, const domain::DeckRules &rules, DeckAnalysis &a)
 {
     QSet<QString> names;
@@ -380,6 +582,7 @@ void analyzePokemon(const QList<DeckEntry> &entries, const domain::DeckRules &ru
                               QStringLiteral("Sem trocar o Pokémon Ativo, ele fica preso quando é paralisado ou "
                                              "quando o recuo é caro.")};
     }
+    analyzePokemonPlay(entries, n, switchCards, a);
 
     // ---- Probabilidades ----
     a.probabilities << Probability{QStringLiteral("Abrir com Pokémon Básico"), basicOdds,
