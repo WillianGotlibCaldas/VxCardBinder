@@ -54,6 +54,7 @@ void analyzeMagic(const QList<DeckEntry> &entries, const domain::DeckRules &rule
     int manaSum = 0;
     int manaCount = 0;
     int ramp = 0;
+    QList<int> manaValues; // um por cópia, para a mediana
     QHash<QString, int> tribes;
     for (const DeckEntry &e : entries) {
         const domain::DeckCardType &t = e.type;
@@ -63,8 +64,12 @@ void analyzeMagic(const QList<DeckEntry> &entries, const domain::DeckRules &rule
             a.spells += e.quantity;
             if (t.manaValue >= 0) {
                 a.manaCurve[std::min(t.manaValue, 7)] += e.quantity;
+                if (t.kind == DeckCardKind::Creature)
+                    a.creatureCurve[std::min(t.manaValue, 7)] += e.quantity;
                 manaSum += t.manaValue * e.quantity;
                 manaCount += e.quantity;
+                for (int i = 0; i < e.quantity; ++i)
+                    manaValues << t.manaValue;
             }
             if (t.kind == DeckCardKind::Creature) {
                 a.creatures += e.quantity;
@@ -87,6 +92,13 @@ void analyzeMagic(const QList<DeckEntry> &entries, const domain::DeckRules &rule
         }
     }
     a.averageManaValue = manaCount > 0 ? double(manaSum) / manaCount : 0.0;
+    a.totalManaValue = manaSum;
+    a.averageManaValueWithLands = manaCount + a.lands > 0 ? double(manaSum) / (manaCount + a.lands) : 0.0;
+    if (!manaValues.isEmpty()) {
+        std::sort(manaValues.begin(), manaValues.end());
+        const qsizetype n = manaValues.size();
+        a.medianManaValue = n % 2 ? manaValues[n / 2] : (manaValues[n / 2 - 1] + manaValues[n / 2]) / 2.0;
+    }
     for (auto it = tribes.cbegin(); it != tribes.cend(); ++it) {
         if (it.value() > a.mainTribeCount) {
             a.mainTribe = it.key();

@@ -334,7 +334,32 @@ bool DeckRepository::saveCards(qint64 deckId, const domain::DeckQuantities &card
     return true;
 }
 
-domain::DeckCardTypes DeckRepository::loadMagicCardTypes() const
+namespace {
+
+// Filtro " AND id IN (?, ...)" para a lista de ids; vazio = todas as cartas
+QString idFilter(const QStringList *ids)
+{
+    if (!ids)
+        return {};
+    QStringList marks;
+    marks.fill(QStringLiteral("?"), ids->size());
+    return QStringLiteral(" AND id IN (%1)").arg(marks.join(QStringLiteral(", ")));
+}
+
+bool execWithIds(QSqlQuery &query, const QString &sql, const QStringList *ids)
+{
+    if (!query.prepare(sql + idFilter(ids)))
+        return false;
+    if (ids) {
+        for (const QString &id : *ids)
+            query.addBindValue(id);
+    }
+    return query.exec();
+}
+
+} // namespace
+
+domain::DeckCardTypes DeckRepository::loadMagicCardTypes(const QStringList *ids) const
 {
     domain::DeckCardTypes types;
     QSqlQuery query(m_db);
@@ -342,7 +367,8 @@ domain::DeckCardTypes DeckRepository::loadMagicCardTypes() const
     // [type_line, colors, legalities, oracle_text, card_faces, cmc, produced_mana]
     // do JSON da Scryfall. Linhas sem type_line (MTGJSON) são completadas pelos
     // outros idiomas.
-    if (!query.exec(QStringLiteral("SELECT id, source_data FROM cards WHERE source_data IS NOT NULL"))) {
+    if (!execWithIds(query, QStringLiteral("SELECT id, source_data FROM cards WHERE source_data IS NOT NULL"),
+                     ids)) {
         m_lastError = query.lastError().text();
         return types;
     }
@@ -393,17 +419,30 @@ domain::DeckCardTypes DeckRepository::loadMagicCardTypes() const
 
 domain::DeckCardTypes DeckRepository::loadCardTypes() const
 {
+    return loadCardTypesFor(nullptr);
+}
+
+domain::DeckCardTypes DeckRepository::loadCardTypes(const QStringList &ids) const
+{
+    if (ids.isEmpty())
+        return {};
+    return loadCardTypesFor(&ids);
+}
+
+domain::DeckCardTypes DeckRepository::loadCardTypesFor(const QStringList *ids) const
+{
     if (m_game == domain::Game::Magic)
-        return loadMagicCardTypes();
+        return loadMagicCardTypes(ids);
     domain::DeckCardTypes types;
     QSqlQuery query(m_db);
     query.setForwardOnly(true);
     // Campos do JSON de origem, nesta ordem:
     // [stage, trainerType, energyType, legal.standard, legal.expanded, types,
     //  evolveFrom, attacks, effect, abilities]
-    if (!query.exec(QStringLiteral(
-            "SELECT id, category, rarity, source_data, name"
-            " FROM cards WHERE category IS NOT NULL AND category <> ''"))) {
+    if (!execWithIds(query,
+                     QStringLiteral("SELECT id, category, rarity, source_data, name"
+                                    " FROM cards WHERE category IS NOT NULL AND category <> ''"),
+                     ids)) {
         m_lastError = query.lastError().text();
         return types;
     }

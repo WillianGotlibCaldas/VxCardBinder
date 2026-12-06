@@ -47,6 +47,9 @@ public:
     // Energia, ACE SPEC, Radiante e legalidade), juntando todos os idiomas.
     // Em Magic: tipo principal, cores e legalidade, do JSON da Scryfall.
     domain::DeckCardTypes loadCardTypes() const;
+    // Só as cartas pedidas (ids sem acabamento). Rápido: serve para o deck
+    // aberto enquanto a leitura completa ainda não terminou.
+    domain::DeckCardTypes loadCardTypes(const QStringList &ids) const;
 
     // Jogo da biblioteca: decide como as cartas são classificadas
     void setGame(domain::Game game) { m_game = game; }
@@ -55,7 +58,9 @@ public:
     QString lastError() const { return m_lastError; }
 
 private:
-    domain::DeckCardTypes loadMagicCardTypes() const;
+    // `ids` nulo: todas as cartas
+    domain::DeckCardTypes loadCardTypesFor(const QStringList *ids) const;
+    domain::DeckCardTypes loadMagicCardTypes(const QStringList *ids) const;
 
     QSqlDatabase m_db;
     domain::Game m_game = domain::Game::Pokemon;

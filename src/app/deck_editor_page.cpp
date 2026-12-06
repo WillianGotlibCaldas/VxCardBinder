@@ -475,6 +475,10 @@ QWidget *DeckEditorPage::createStatsPanel()
                tr("Terrenos básicos: sem limite de cópias"), true);
         addRow(QStringLiteral("unknown"), kUnknownColor, tr("Sem tipo"),
                tr("Cartas cujo tipo a fonte ainda não informou"), false);
+        addRow(QStringLiteral("averageMana"), QColor(0x3B, 0x7D, 0xD8), tr("Custo médio de mana"),
+               tr("Média dos custos de mana das mágicas do deck (terrenos não entram). "
+                  "Mais detalhes na aba Curva."),
+               false);
         layout->addLayout(grid);
         refreshStatIcons();
     } else {
@@ -793,11 +797,16 @@ void DeckEditorPage::openDeck(qint64 deckId, bool created)
     QStringList order;
     const vx::domain::DeckQuantities cards = m_decks->loadCards(deckId, &order);
     QHash<QString, QString> names;
+    QStringList cardIds;
     for (auto it = cards.cbegin(); it != cards.cend(); ++it) {
         const qsizetype hash = it.key().lastIndexOf(u'#');
         const QModelIndex card = m_cards->indexOfCard(it.key().left(hash), it.key().mid(hash + 1).toInt());
         names.insert(it.key(), card.data(Qt::DisplayRole).toString());
+        cardIds << it.key().left(hash);
     }
+    // A leitura completa dos tipos pode demorar (catálogo grande): as cartas
+    // do deck não esperam por ela
+    ensureCardTypes(cardIds);
     m_contents->reset(cards, order, names);
     setDirty(false);
 
@@ -819,6 +828,27 @@ void DeckEditorPage::setCardTypes(const vx::domain::DeckCardTypes &types)
         m_contents->setCardTypes(m_cardTypes);
         m_analysisView->invalidateSuggestions();
     }
+}
+
+void DeckEditorPage::ensureCardTypes(const QStringList &cardIds)
+{
+    const vx::domain::DeckCardTypes &known = m_contents->cardTypes();
+    QStringList missing;
+    for (const QString &id : cardIds) {
+        if (!id.isEmpty() && !known.contains(id) && !missing.contains(id))
+            missing << id;
+    }
+    if (missing.isEmpty())
+        return;
+    const vx::domain::DeckCardTypes found = m_decks->loadCardTypes(missing);
+    if (found.isEmpty())
+        return;
+    vx::domain::DeckCardTypes merged = known;
+    merged.insert(found);
+    if (m_cardTypesFromLoader)
+        m_cardTypes.insert(found); // vale para os próximos decks até a leitura completa chegar
+    m_candidatesValid = false;     // aponta para os tipos antigos
+    m_contents->setCardTypes(std::move(merged));
 }
 
 void DeckEditorPage::addFromCollection(const QModelIndex &index)
@@ -844,6 +874,7 @@ void DeckEditorPage::addCard(const QModelIndex &catalogIndex)
     const QString cardId = catalogIndex.data(CardListModel::CardIdRole).toString();
     const int variant = catalogIndex.data(CardListModel::VariantRole).toInt();
     const QString name = catalogIndex.data(Qt::DisplayRole).toString();
+    ensureCardTypes({cardId}); // as regras de cópias dependem do tipo
     const vx::domain::DeckAddCheck check =
         m_contents->add(cardId, variant, name, m_collectionProxy->available(catalogIndex));
     if (check != vx::domain::DeckAddCheck::Ok) {
@@ -949,8 +980,18 @@ void DeckEditorPage::updateStats()
         stack->setCurrentWidget(stats.total > 0 ? static_cast<QWidget *>(m_deckView) : m_emptyDeckHint);
 
     // Avaliação, simulação e sugestões acompanham o deck
-    if (m_analysisView)
+    if (m_analysisView) {
         m_analysisView->setDeck(deckEntries(), rules, m_contents->format());
+        // Custo médio de mana (Magic): vem da avaliação do deck
+        if (magic) {
+            const vx::analysis::DeckAnalysis &analysis = m_analysisView->analysis();
+            int spells = 0;
+            for (const int count : analysis.manaCurve)
+                spells += count;
+            setValue(QStringLiteral("averageMana"),
+                     spells > 0 ? QLocale().toString(analysis.averageManaValue, 'f', 2) : QStringLiteral("—"));
+        }
+    }
 }
 
 QList<vx::analysis::DeckEntry> DeckEditorPage::deckEntries() const

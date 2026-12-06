@@ -139,14 +139,21 @@ DeckAnalysisView::DeckAnalysisView(domain::Game game, QWidget *summary, QWidget 
 {
     setObjectName(QStringLiteral("deckAnalysis"));
     setDocumentMode(true);
-    addTab(summary, tr("Resumo"));
-    addTab(createEvaluationPage(), tr("Avaliação"));
-    addTab(createSimulationPage(), tr("Simulação"));
-    addTab(createSuggestionsPage(), tr("Sugestões"));
-    setTabToolTip(SummaryTab, tr("Contagem por tipo e regras do formato"));
-    setTabToolTip(EvaluationTab, tr("Notas, gráficos, probabilidades e pontos fortes e fracos do deck"));
-    setTabToolTip(SimulationTab, tr("Joga o deck sozinho milhares de vezes para medir os primeiros turnos"));
-    setTabToolTip(SuggestionsTab, tr("Cartas que combinam com o deck"));
+    // Ordem: Resumo, Avaliação, Curva (só Magic), Simulação, Sugestões
+    auto add = [this](Tab tab, QWidget *page, const QString &title, const QString &tip) {
+        m_tabPages[tab] = page;
+        setTabToolTip(addTab(page, title), tip);
+    };
+    add(SummaryTab, summary, tr("Resumo"), tr("Contagem por tipo e regras do formato"));
+    add(EvaluationTab, createEvaluationPage(), tr("Avaliação"),
+        tr("Notas, gráficos, probabilidades e pontos fortes e fracos do deck"));
+    if (m_game == domain::Game::Magic) {
+        add(CurveTab, createCurvePage(), tr("Curva"),
+            tr("Custo médio de mana, curva por custo e chance de jogar cada carta no turno"));
+    }
+    add(SimulationTab, createSimulationPage(), tr("Simulação"),
+        tr("Joga o deck sozinho milhares de vezes para medir os primeiros turnos"));
+    add(SuggestionsTab, createSuggestionsPage(), tr("Sugestões"), tr("Cartas que combinam com o deck"));
     connect(this, &QTabWidget::currentChanged, this, &DeckAnalysisView::onTabChanged);
 
     // Sugestões refeitas pouco depois da última mudança (cliques seguidos)
@@ -154,6 +161,7 @@ DeckAnalysisView::DeckAnalysisView(domain::Game game, QWidget *summary, QWidget 
     m_suggestionTimer->setInterval(350);
     connect(m_suggestionTimer, &QTimer::timeout, this, &DeckAnalysisView::refreshSuggestions);
     updateEvaluation();
+    updateCurveView();
     updateSimulationView();
     updateSuggestionsView();
 }
@@ -314,23 +322,30 @@ void DeckAnalysisView::setDeck(const QList<analysis::DeckEntry> &entries, const 
     m_format = format;
     m_analysis = analysis::analyzeDeck(entries, m_game, rules);
     updateEvaluation();
+    updateCurveView();
     m_simulationStale = true;
     updateSimulationView();
     m_suggestionsStale = true;
-    if (currentIndex() == SuggestionsTab)
+    if (currentIndex() == tabIndex(SuggestionsTab))
         m_suggestionTimer->start();
 }
 
 void DeckAnalysisView::invalidateSuggestions()
 {
     m_suggestionsStale = true;
-    if (currentIndex() == SuggestionsTab)
+    if (currentIndex() == tabIndex(SuggestionsTab))
         m_suggestionTimer->start();
+}
+
+int DeckAnalysisView::tabIndex(Tab tab) const
+{
+    QWidget *page = m_tabPages[tab];
+    return page ? indexOf(page) : -1;
 }
 
 void DeckAnalysisView::onTabChanged(int index)
 {
-    if (index == SuggestionsTab && m_suggestionsStale)
+    if (index == tabIndex(SuggestionsTab) && m_suggestionsStale)
         refreshSuggestions();
 }
 
@@ -361,17 +376,14 @@ void DeckAnalysisView::updateEvaluation()
                                            QStringLiteral("score:") + score.key, m_evaluationBody));
     }
 
-    // Gráfico principal: curva de mana (Magic) ou composição (Pokémon)
+    // Gráfico principal: composição (Pokémon). Em Magic a curva de mana fica
+    // na aba Curva; aqui só as fontes de cor.
     QList<BarChart::Bar> bars;
     QString colors;
-    if (m_game == domain::Game::Magic) {
-        m_mainChartTitle->setText(tr("Curva de mana (custo médio %1)")
-                                      .arg(QLocale().toString(m_analysis.averageManaValue, 'f', 2)));
-        for (int i = 0; i < int(m_analysis.manaCurve.size()); ++i) {
-            const QString label = i == 7 ? QStringLiteral("7+") : QString::number(i);
-            bars << BarChart::Bar{label, double(m_analysis.manaCurve[i]), QColor(0x3B, 0x7D, 0xD8),
-                                  tr("%n mágica(s) de custo %1", nullptr, m_analysis.manaCurve[i]).arg(label)};
-        }
+    const bool magic = m_game == domain::Game::Magic;
+    m_mainChartTitle->setVisible(!magic);
+    m_mainChart->setVisible(!magic);
+    if (magic) {
         static const char *names[] = {QT_TR_NOOP("Branco"), QT_TR_NOOP("Azul"), QT_TR_NOOP("Preto"),
                                       QT_TR_NOOP("Vermelho"), QT_TR_NOOP("Verde")};
         for (int c = 0; c < analysis::MagicColorCount; ++c) {
@@ -599,6 +611,196 @@ void DeckAnalysisView::updateSuggestionsView()
         item->setSizeHint(QSize(0, row->sizeHint().height() + 4));
         m_suggestionList->setItemWidget(item, row);
     }
+}
+
+QWidget *DeckAnalysisView::createCurvePage()
+{
+    auto *content = new QWidget(this);
+    auto *layout = new QVBoxLayout(content);
+    layout->setContentsMargins(12, 10, 12, 10);
+    layout->setSpacing(4);
+
+    m_curveEmpty = hint(tr("Coloque mágicas (cartas que não são terreno) no deck para ver a curva de mana."), content);
+    m_curveEmpty->setAlignment(Qt::AlignCenter);
+    layout->addWidget(m_curveEmpty);
+
+    m_curveBody = new QWidget(content);
+    auto *body = new QVBoxLayout(m_curveBody);
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(4);
+
+    // Custo médio em destaque, com mediana, média com terrenos e soma ao lado
+    auto *averageRow = new QHBoxLayout;
+    m_curveAverage = new QLabel(m_curveBody);
+    m_curveAverage->setObjectName(QStringLiteral("curveAverage"));
+    QFont big = m_curveAverage->font();
+    big.setPointSize(big.pointSize() + 14);
+    big.setBold(true);
+    m_curveAverage->setFont(big);
+    m_curveAverage->setToolTip(tr("Custo de mana médio das mágicas (terrenos não entram)"));
+    averageRow->addWidget(m_curveAverage);
+    auto *averageText = new QVBoxLayout;
+    auto *averageCaption = new QLabel(tr("Custo médio de mana"), m_curveBody);
+    QFont captionFont = averageCaption->font();
+    captionFont.setBold(true);
+    captionFont.setPointSize(captionFont.pointSize() + 2);
+    averageCaption->setFont(captionFont);
+    averageText->addWidget(averageCaption);
+    m_curveSummary = hint(QString(), m_curveBody);
+    m_curveSummary->setObjectName(QStringLiteral("curveSummary"));
+    averageText->addWidget(m_curveSummary);
+    averageRow->addLayout(averageText, 1);
+    body->addLayout(averageRow);
+
+    m_curveProfile = new QLabel(m_curveBody);
+    m_curveProfile->setObjectName(QStringLiteral("curveProfile"));
+    m_curveProfile->setWordWrap(true);
+    m_curveProfile->setTextFormat(Qt::RichText);
+    body->addWidget(m_curveProfile);
+
+    body->addWidget(heading(tr("Mágicas por custo"), m_curveBody));
+    m_curveChart = new BarChart(m_curveBody);
+    m_curveChart->setObjectName(QStringLiteral("curveChart"));
+    body->addWidget(m_curveChart);
+
+    body->addWidget(heading(tr("Criaturas por custo"), m_curveBody));
+    m_creatureCurveChart = new BarChart(m_curveBody);
+    m_creatureCurveChart->setObjectName(QStringLiteral("creatureCurveChart"));
+    body->addWidget(m_creatureCurveChart);
+
+    body->addWidget(heading(tr("Custo a custo"), m_curveBody));
+    m_curveTable = new QLabel(m_curveBody);
+    m_curveTable->setObjectName(QStringLiteral("curveTable"));
+    m_curveTable->setTextFormat(Qt::RichText);
+    m_curveTable->setWordWrap(true);
+    body->addWidget(m_curveTable);
+    body->addWidget(hint(tr("\"Terrenos no turno\": chance de ter, jogando primeiro, terrenos suficientes "
+                            "para pagar o custo no turno igual a ele (sem contar aceleradores)."),
+                         m_curveBody));
+
+    body->addWidget(heading(tr("Custo médio por tipo"), m_curveBody));
+    m_curveByType = new QLabel(m_curveBody);
+    m_curveByType->setObjectName(QStringLiteral("curveByType"));
+    m_curveByType->setTextFormat(Qt::RichText);
+    m_curveByType->setWordWrap(true);
+    body->addWidget(m_curveByType);
+
+    layout->addWidget(m_curveBody);
+    layout->addStretch();
+    return scrollPage(content, this);
+}
+
+void DeckAnalysisView::updateCurveView()
+{
+    if (!m_curveBody)
+        return; // Pokémon: a aba não existe
+    const analysis::DeckAnalysis &a = m_analysis;
+    int spells = 0;
+    for (const int count : a.manaCurve)
+        spells += count;
+    const bool empty = spells == 0;
+    m_curveEmpty->setVisible(empty);
+    m_curveBody->setVisible(!empty);
+    if (empty)
+        return;
+
+    const QLocale locale;
+    auto twoDecimals = [&](double value) { return locale.toString(value, 'f', 2); };
+    const bool wholeMedian = a.medianManaValue == std::floor(a.medianManaValue);
+    m_curveAverage->setText(twoDecimals(a.averageManaValue));
+    m_curveSummary->setText(tr("Mediana %1 · com terrenos %2 · soma %3 em %n mágica(s)", nullptr, spells)
+                                .arg(locale.toString(a.medianManaValue, 'f', wholeMedian ? 0 : 1))
+                                .arg(twoDecimals(a.averageManaValueWithLands))
+                                .arg(a.totalManaValue));
+
+    // Perfil pela média: Commander tem curva naturalmente mais alta
+    const double shift = m_rules.deckSize >= 100 ? 0.5 : 0.0;
+    QString profile;
+    QColor profileColor;
+    if (a.averageManaValue < 2.5 + shift) {
+        profile = tr("Curva baixa (agressiva): o deck joga cedo e pressiona nos primeiros turnos.");
+        profileColor = QColor(0xC0, 0x39, 0x2B);
+    } else if (a.averageManaValue <= 3.5 + shift) {
+        profile = tr("Curva média (midrange): equilíbrio entre jogadas cedo e cartas fortes no meio do jogo.");
+        profileColor = QColor(0x2E, 0x9E, 0x5B);
+    } else {
+        profile = tr("Curva alta (controle ou rampa): precisa sobreviver ao começo ou acelerar a mana.");
+        profileColor = QColor(0x2F, 0x7F, 0xC8);
+    }
+    m_curveProfile->setText(QStringLiteral("<span style='color:%1'>●</span> %2")
+                                .arg(profileColor.name(), profile.toHtmlEscaped()));
+
+    auto costLabel = [](int i) { return i == 7 ? QStringLiteral("7+") : QString::number(i); };
+    QList<BarChart::Bar> bars;
+    QList<BarChart::Bar> creatureBars;
+    for (int i = 0; i < int(a.manaCurve.size()); ++i) {
+        const QString label = costLabel(i);
+        bars << BarChart::Bar{label, double(a.manaCurve[i]), QColor(0x3B, 0x7D, 0xD8),
+                              tr("%n mágica(s) de custo %1", nullptr, a.manaCurve[i]).arg(label)};
+        creatureBars << BarChart::Bar{label, double(a.creatureCurve[i]), QColor(0xB0, 0x5A, 0x2C),
+                                      tr("%n criatura(s) de custo %1", nullptr, a.creatureCurve[i]).arg(label)};
+    }
+    m_curveChart->setBars(bars);
+    m_creatureCurveChart->setBars(creatureBars);
+
+    // Tabela: quantidade, fatia, acumulado e chance de ter os terrenos no turno
+    QString table = QStringLiteral("<table width='100%' cellspacing='0' cellpadding='2'>"
+                                   "<tr style='color:#8A8A8A'><td>%1</td><td align='right'>%2</td>"
+                                   "<td align='right'>%3</td><td align='right'>%4</td>"
+                                   "<td align='right'>%5</td></tr>")
+                        .arg(tr("Custo"), tr("Qtd."), tr("%"), tr("Acum."), tr("Terrenos no turno"));
+    int cumulative = 0;
+    for (int i = 0; i < int(a.manaCurve.size()); ++i) {
+        cumulative += a.manaCurve[i];
+        QString lands = QStringLiteral("—");
+        if (i > 0) {
+            // Jogando primeiro: 7 cartas + 1 por turno a partir do 2º
+            const double chance = analysis::hypergeometricAtLeast(a.total, a.lands, 7 + i - 1, i);
+            lands = percent(chance);
+        }
+        table += QStringLiteral("<tr><td>%1</td><td align='right'><b>%2</b></td><td align='right'>%3</td>"
+                                "<td align='right'>%4</td><td align='right'>%5</td></tr>")
+                     .arg(costLabel(i))
+                     .arg(a.manaCurve[i])
+                     .arg(percent(double(a.manaCurve[i]) / spells), percent(double(cumulative) / spells), lands);
+    }
+    table += QStringLiteral("</table>");
+    m_curveTable->setText(table);
+
+    // Custo médio por tipo principal
+    struct KindSum
+    {
+        domain::DeckCardKind kind;
+        const char *name;
+        int count = 0;
+        int sum = 0;
+    };
+    KindSum kinds[] = {{domain::DeckCardKind::Creature, QT_TR_NOOP("Criaturas")},
+                       {domain::DeckCardKind::Planeswalker, QT_TR_NOOP("Planeswalkers")},
+                       {domain::DeckCardKind::Battle, QT_TR_NOOP("Batalhas")},
+                       {domain::DeckCardKind::Instant, QT_TR_NOOP("Mágicas Instantâneas")},
+                       {domain::DeckCardKind::Sorcery, QT_TR_NOOP("Feitiços")},
+                       {domain::DeckCardKind::Artifact, QT_TR_NOOP("Artefatos")},
+                       {domain::DeckCardKind::Enchantment, QT_TR_NOOP("Encantamentos")}};
+    for (const analysis::DeckEntry &e : std::as_const(m_entries)) {
+        if (e.type.manaValue < 0)
+            continue;
+        for (KindSum &k : kinds) {
+            if (k.kind == e.type.kind) {
+                k.count += e.quantity;
+                k.sum += e.type.manaValue * e.quantity;
+            }
+        }
+    }
+    QString byType;
+    for (const KindSum &k : kinds) {
+        if (k.count == 0)
+            continue;
+        byType += QStringLiteral("<div>%1: <b>%2</b> <span style='color:#8A8A8A'>(%3)</span></div>")
+                      .arg(tr(k.name), twoDecimals(double(k.sum) / k.count),
+                           tr("%n carta(s)", nullptr, k.count));
+    }
+    m_curveByType->setText(byType);
 }
 
 } // namespace vx::ui

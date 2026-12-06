@@ -100,6 +100,8 @@ private:
     void addFromCollection(const QModelIndex &index);
     void step(const QModelIndex &index, int delta);
     void addCard(const QModelIndex &catalogIndex);
+    // Lê na hora o tipo das cartas que a leitura completa ainda não trouxe
+    void ensureCardTypes(const QStringList &cardIds);
     void updateStats();
     // Cartas do deck para a análise (cópias dos acabamentos somadas)
     QList<vx::analysis::DeckEntry> deckEntries() const;

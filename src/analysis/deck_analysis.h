@@ -64,6 +64,10 @@ struct DeckAnalysis
     // Magic
     std::array<int, 8> manaCurve{}; // mágicas (não terrenos) por valor de mana; 7 = 7+
     double averageManaValue = 0;    // das mágicas
+    std::array<int, 8> creatureCurve{}; // só criaturas, por valor de mana; 7 = 7+
+    double averageManaValueWithLands = 0; // contando os terrenos como custo 0
+    double medianManaValue = 0;           // das mágicas
+    int totalManaValue = 0;               // soma dos custos das mágicas
     int lands = 0;
     int spells = 0;
     int creatures = 0;

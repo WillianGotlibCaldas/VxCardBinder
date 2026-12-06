@@ -219,6 +219,32 @@ private slots:
         QVERIFY(hasFinding(noBlue, QStringLiteral("Nenhuma fonte de mana Azul")));
     }
 
+    void magicCurveStatistics()
+    {
+        // 4 criaturas de 1, 2 feitiços de 3, 1 criatura de 8 (7+), 3 terrenos
+        const domain::DeckRules rules = domain::deckRules(domain::Game::Magic, domain::DeckFormat::Standard);
+        const QList<analysis::DeckEntry> entries{
+            {QStringLiteral("c1"), QStringLiteral("One Drop"), 4, magicCard(DeckCardKind::Creature, 1, kRed)},
+            {QStringLiteral("s3"), QStringLiteral("Three Spell"), 2, magicCard(DeckCardKind::Sorcery, 3, kRed)},
+            {QStringLiteral("c8"), QStringLiteral("Big One"), 1, magicCard(DeckCardKind::Creature, 8, kRed)},
+            {QStringLiteral("m"), QStringLiteral("Mountain"), 3, land(kRed)}};
+        const analysis::DeckAnalysis a = analysis::analyzeDeck(entries, domain::Game::Magic, rules);
+        QCOMPARE(a.totalManaValue, 4 * 1 + 2 * 3 + 8);
+        QCOMPARE(a.averageManaValue, 18.0 / 7);
+        QCOMPARE(a.averageManaValueWithLands, 18.0 / 10);
+        QCOMPARE(a.medianManaValue, 1.0); // 1 1 1 1 3 3 8
+        QCOMPARE(a.creatureCurve[1], 4);
+        QCOMPARE(a.creatureCurve[3], 0);
+        QCOMPARE(a.creatureCurve[7], 1);
+        QCOMPARE(a.manaCurve[3], 2);
+
+        // Quantidade par: média dos dois do meio
+        const QList<analysis::DeckEntry> even{
+            {QStringLiteral("c1"), QStringLiteral("One Drop"), 1, magicCard(DeckCardKind::Creature, 1, kRed)},
+            {QStringLiteral("s2"), QStringLiteral("Two Spell"), 1, magicCard(DeckCardKind::Instant, 2, kRed)}};
+        QCOMPARE(analysis::analyzeDeck(even, domain::Game::Magic, rules).medianManaValue, 1.5);
+    }
+
     void pokemonEvolutionAndEnergy()
     {
         const domain::DeckRules rules = domain::deckRules(domain::Game::Pokemon, domain::DeckFormat::Standard);
