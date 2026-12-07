@@ -67,6 +67,32 @@ inline DeckFormat deckFormatFromKey(const QString &key)
     return DeckFormat::Standard;
 }
 
+// Nome do formato na tela (seletor do editor, lista de decks, mensagens)
+inline QString deckFormatName(DeckFormat format)
+{
+    switch (format) {
+    case DeckFormat::Standard:
+        return QStringLiteral("Padrão");
+    case DeckFormat::Expanded:
+        return QStringLiteral("Expandido");
+    case DeckFormat::Pioneer:
+        return QStringLiteral("Pioneer");
+    case DeckFormat::Modern:
+        return QStringLiteral("Modern");
+    case DeckFormat::Legacy:
+        return QStringLiteral("Legacy");
+    case DeckFormat::Vintage:
+        return QStringLiteral("Vintage");
+    case DeckFormat::Pauper:
+        return QStringLiteral("Pauper");
+    case DeckFormat::Commander:
+        return QStringLiteral("Commander");
+    case DeckFormat::Unlimited:
+        break;
+    }
+    return QStringLiteral("Livre");
+}
+
 // Formatos de cada jogo, na ordem do seletor
 inline QList<DeckFormat> gameFormats(Game game)
 {
@@ -717,6 +743,9 @@ struct DeckSummary
     qint64 id = 0;
     QString name;
     QString coverCardId; // carta da capa; vazio = ainda sem cartas
+    // Capa escolhida pelo usuário (fica enquanto a carta estiver no deck);
+    // falso = automática, a primeira carta que entrou
+    bool coverManual = false;
     int cardCount = 0;
     QString updatedAt;     // "aaaa-mm-dd hh:mm:ss" (UTC, do SQLite)
     bool favorite = false; // favoritos vêm primeiro na lista

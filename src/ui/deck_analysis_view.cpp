@@ -2,6 +2,7 @@
 
 #include "ui/bar_chart.h"
 #include "ui/type_icon.h"
+#include "ui/wheel_step.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -317,6 +318,7 @@ QWidget *DeckAnalysisView::createSuggestionsPage()
     m_suggestionList->setObjectName(QStringLiteral("suggestions"));
     m_suggestionList->setSelectionMode(QAbstractItemView::NoSelection);
     m_suggestionList->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    setWheelStep(m_suggestionList);
     m_suggestionList->setFrameShape(QFrame::NoFrame);
     layout->addWidget(m_suggestionList, 1);
     return page;

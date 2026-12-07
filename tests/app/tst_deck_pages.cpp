@@ -560,6 +560,7 @@ private slots:
 
         clickOptions(1, QStringLiteral("Duplicar"));
         QCOMPARE(offered, (QStringList{QStringLiteral("★ Favoritar"), QStringLiteral("Cor do deck"),
+                                       QStringLiteral("Carta da capa…"),
                                        QStringLiteral("Duplicar"), QStringLiteral("Remover…")}));
         QCOMPARE(opened.count(), 0); // o ⋮ não abre o deck
         QCOMPARE(list->count(), 3);
@@ -649,6 +650,69 @@ private slots:
         QCOMPARE(colorsOf(), QList<ElementType>{ElementType::Fire});
         pick(QStringLiteral("Sem cor"));
         QVERIFY(colorsOf().isEmpty());
+    }
+
+    void deckFormatAndCoverFromOptionsMenu()
+    {
+        DeckListPage page(m_decks.get(), &m_model, m_images.get());
+        page.resize(1280, 800);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        page.reload();
+        auto *list = page.findChild<QListWidget *>();
+        QVERIFY(list->count() >= 2);
+        const qint64 deckId = list->item(1)->data(ui::DeckTileDelegate::DeckIdRole).toLongLong();
+        QCOMPARE(list->item(1)->data(ui::DeckTileDelegate::FormatRole).toString(), QStringLiteral("Padrão"));
+
+        // Diálogo trocado: devolve `answer`
+        QStringList offeredCards;
+        QString currentCover;
+        std::optional<QString> answer;
+        page.setCoverChooser([&](const QStringList &cardIds, const QString &current) {
+            offeredCards = cardIds;
+            currentCover = current;
+            return answer;
+        });
+        page.setMenuRunner([&](QMenu *menu, const QPoint &) {
+            auto *action = menu->findChild<QAction *>(QStringLiteral("deckCoverAction"));
+            QVERIFY(action && action->isEnabled());
+            action->trigger();
+        });
+        auto summaryOf = [&] {
+            for (const domain::DeckSummary &deck : m_decks->listDecks()) {
+                if (deck.id == deckId)
+                    return deck;
+            }
+            return domain::DeckSummary{};
+        };
+        auto openCoverMenu = [&] {
+            for (int row = 0; row < list->count(); ++row) {
+                if (list->item(row)->data(ui::DeckTileDelegate::DeckIdRole).toLongLong() == deckId) {
+                    const QRect button = ui::DeckTileDelegate::menuButtonRect(list->visualItemRect(list->item(row)));
+                    QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, button.center());
+                    return;
+                }
+            }
+            QFAIL("deck sumiu da lista");
+        };
+
+        const QString automatic = summaryOf().coverCardId;
+        openCoverMenu(); // cancelar não muda
+        QVERIFY(offeredCards.size() >= 2);
+        QCOMPARE(currentCover, automatic);
+        QCOMPARE(offeredCards.first(), automatic);
+        QCOMPARE(summaryOf().coverCardId, automatic);
+
+        answer = offeredCards.last();
+        openCoverMenu();
+        QCOMPARE(summaryOf().coverCardId, offeredCards.last());
+        QVERIFY(summaryOf().coverManual);
+        shot(&page, QStringLiteral("7-lista-capa"));
+
+        answer = QString(); // automática
+        openCoverMenu();
+        QCOMPARE(summaryOf().coverCardId, automatic);
+        QVERIFY(!summaryOf().coverManual);
     }
 
 private:

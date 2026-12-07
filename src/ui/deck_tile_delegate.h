@@ -7,7 +7,8 @@ namespace vx::ui {
 class ImageCache;
 
 // Bloco da lista de decks, como uma caixa de deck:
-//   deck        : capa (arte da primeira carta), nome e "N/60 cartas";
+//   deck        : carta da capa inteira no fundo; por cima, numa caixa
+//                 translúcida, nome, formato e "N/60 cartas";
 //                 botão de opções (⋮) à direita e estrela se for favorito
 //   Criar Deck  : bloco dourado com "+" (DeckIdRole = 0)
 class DeckTileDelegate : public QStyledItemDelegate
@@ -24,6 +25,7 @@ public:
                         // vazio = azul padrão, 1 = uma cor, 2 = dividida na diagonal
         DeckSizeRole,   // int: tamanho do deck nas regras do jogo/formato (padrão 60)
         ExactSizeRole,  // bool: exatamente DeckSizeRole (padrão) ou no mínimo
+        FormatRole,     // QString: nome do formato ("Padrão", "Expandido", "Livre"...)
     };
 
     explicit DeckTileDelegate(ImageCache *images, QObject *parent = nullptr);

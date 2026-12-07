@@ -25,6 +25,10 @@ public:
     bool setColors(qint64 deckId, const QList<domain::ElementType> &colors);
     // Formato do deck (Padrão, Expandido ou Livre)
     bool setFormat(qint64 deckId, domain::DeckFormat format);
+    // Carta da capa escolhida pelo usuário (id sem acabamento); fica enquanto
+    // a carta estiver no deck. Vazio = automática (a primeira que entrou).
+    // Não muda a data do deck.
+    bool setCover(qint64 deckId, const QString &cardId);
     // Deck novo com o nome dado, as mesmas cartas, formato e cores (não
     // favorito); 0 em caso de erro
     qint64 duplicateDeck(qint64 deckId, const QString &name);

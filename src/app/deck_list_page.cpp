@@ -5,20 +5,28 @@
 #include "ui/deck_tile_delegate.h"
 #include "ui/image_cache.h"
 #include "ui/type_icon.h"
+#include "ui/wheel_step.h"
 
 #include <QAction>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QInputDialog>
 #include <QLabel>
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QMultiHash>
+#include <QPushButton>
 #include <QSet>
 #include <QVBoxLayout>
 
 using vx::ui::DeckTileDelegate;
 
 namespace {
+
+// Id da carta da capa atual (sem acabamento); só a lista usa
+constexpr int kCoverCardIdRole = Qt::UserRole + 50;
 
 qint64 deckIdOf(const QListWidgetItem *item)
 {
@@ -53,6 +61,7 @@ DeckListPage::DeckListPage(vx::storage::DeckRepository *decks, vx::ui::CardListM
     m_list->setSpacing(0);
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    vx::ui::setWheelStep(m_list);
     m_list->setMouseTracking(true);
     m_list->setFrameShape(QFrame::NoFrame);
     m_list->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -94,16 +103,20 @@ void DeckListPage::reload()
         const vx::domain::DeckRules rules = vx::domain::deckRules(m_decks->game(), deck.format);
         item->setData(DeckTileDelegate::DeckSizeRole, rules.deckSize);
         item->setData(DeckTileDelegate::ExactSizeRole, rules.exactSize);
+        item->setData(DeckTileDelegate::FormatRole, vx::domain::deckFormatName(deck.format));
         QVariantList colors;
         for (const vx::domain::ElementType color : deck.colors)
             colors << int(color);
         item->setData(DeckTileDelegate::ColorsRole, colors);
+        item->setData(kCoverCardIdRole, deck.coverCardId);
         if (!deck.coverCardId.isEmpty()) {
             const QModelIndex card = m_cards->indexOfCard(deck.coverCardId, 0);
             if (card.isValid())
                 item->setData(DeckTileDelegate::CoverImageRole, card.data(vx::ui::CardListModel::ImageUrlRole));
         }
-        item->setToolTip(tr("%1 — %2 cartas").arg(deck.name).arg(deck.cardCount));
+        item->setToolTip(tr("%1 — %2 — %3 cartas")
+                             .arg(deck.name, vx::domain::deckFormatName(deck.format))
+                             .arg(deck.cardCount));
         if (deck.id == current)
             m_list->setCurrentItem(item);
     }
@@ -233,6 +246,10 @@ void DeckListPage::fillDeckMenu(QMenu *menu, QListWidgetItem *item, bool full)
         action->setChecked(current.contains(i));
     }
 
+    QAction *cover = menu->addAction(tr("Carta da capa…"), this, withItem(&DeckListPage::chooseCover));
+    cover->setObjectName(QStringLiteral("deckCoverAction"));
+    cover->setEnabled(item->data(DeckTileDelegate::CardCountRole).toInt() > 0);
+
     menu->addAction(tr("Duplicar"), this, withItem(&DeckListPage::duplicateDeck));
     menu->addSeparator();
     menu->addAction(tr("Remover…"), this, withItem(&DeckListPage::deleteDeck));
@@ -286,6 +303,112 @@ void DeckListPage::clearDeckColors(qint64 deckId)
         return;
     }
     reload();
+}
+
+void DeckListPage::chooseCover(QListWidgetItem *item)
+{
+    const qint64 deckId = deckIdOf(item);
+    QStringList order;
+    const vx::domain::DeckQuantities cards = m_decks->loadCards(deckId, &order);
+    // Ids sem acabamento, sem repetição, na ordem em que entraram
+    QStringList cardIds;
+    for (const QString &key : order) {
+        if (cards.value(key) <= 0)
+            continue;
+        const QString cardId = key.left(key.lastIndexOf(u'#'));
+        if (!cardId.isEmpty() && !cardIds.contains(cardId))
+            cardIds << cardId;
+    }
+    if (cardIds.isEmpty())
+        return;
+
+    const QString current = item->data(kCoverCardIdRole).toString();
+    const std::optional<QString> chosen =
+        m_chooseCover ? m_chooseCover(cardIds, current) : runCoverDialog(cardIds, current);
+    if (!chosen)
+        return;
+    if (!m_decks->setCover(deckId, *chosen)) {
+        emit statusMessage(tr("Não foi possível mudar a capa: %1").arg(m_decks->lastError()));
+        return;
+    }
+    reload();
+}
+
+std::optional<QString> DeckListPage::runCoverDialog(const QStringList &cardIds, const QString &current)
+{
+    const QSize iconSize(126, 176);
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Carta da capa"));
+    dialog.resize(720, 520);
+
+    auto *hint = new QLabel(tr("Escolha a carta que aparece na capa do deck."), &dialog);
+    auto *list = new QListWidget(&dialog);
+    list->setViewMode(QListView::IconMode);
+    list->setMovement(QListView::Static);
+    list->setResizeMode(QListView::Adjust);
+    list->setUniformItemSizes(true);
+    list->setWordWrap(true);
+    list->setIconSize(iconSize);
+    list->setGridSize(iconSize + QSize(24, 48));
+    list->setSelectionMode(QAbstractItemView::SingleSelection);
+    list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    vx::ui::setWheelStep(list);
+
+    // Imagem ainda não baixada: cartão cinza do mesmo tamanho; chega depois
+    auto iconFor = [this, iconSize](const QString &url) {
+        const QPixmap pixmap = url.isEmpty() ? QPixmap() : m_images->pixmap(url);
+        if (!pixmap.isNull())
+            return QIcon(pixmap.scaled(iconSize, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        QPixmap blank(iconSize);
+        blank.fill(QColor(0x3C, 0x3E, 0x44));
+        return QIcon(blank);
+    };
+    QMultiHash<QString, QListWidgetItem *> itemsByUrl;
+    for (const QString &cardId : cardIds) {
+        const QModelIndex card = m_cards->indexOfCard(cardId, 0);
+        const QString name = card.isValid() ? card.data(Qt::DisplayRole).toString() : cardId;
+        const QString url = card.isValid() ? card.data(vx::ui::CardListModel::ImageUrlRole).toString() : QString();
+        auto *cardItem = new QListWidgetItem(iconFor(url), name, list);
+        cardItem->setData(Qt::UserRole, cardId);
+        cardItem->setToolTip(name);
+        if (!url.isEmpty())
+            itemsByUrl.insert(url, cardItem);
+        if (cardId == current)
+            list->setCurrentItem(cardItem);
+    }
+    connect(m_images, &vx::ui::ImageCache::imageReady, &dialog, [&itemsByUrl, iconFor](const QString &url) {
+        const QList<QListWidgetItem *> items = itemsByUrl.values(url);
+        for (QListWidgetItem *cardItem : items)
+            cardItem->setIcon(iconFor(url));
+    });
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("Usar como capa"));
+    QPushButton *automatic = buttons->addButton(tr("Automática (primeira carta)"), QDialogButtonBox::ResetRole);
+    bool useAutomatic = false;
+    connect(automatic, &QPushButton::clicked, &dialog, [&dialog, &useAutomatic] {
+        useAutomatic = true;
+        dialog.accept();
+    });
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(list, &QListWidget::itemDoubleClicked, &dialog, &QDialog::accept);
+    auto updateOk = [list, buttons] { buttons->button(QDialogButtonBox::Ok)->setEnabled(list->currentItem()); };
+    connect(list, &QListWidget::currentItemChanged, &dialog, updateOk);
+    updateOk();
+
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addWidget(hint);
+    layout->addWidget(list, 1);
+    layout->addWidget(buttons);
+
+    if (dialog.exec() != QDialog::Accepted)
+        return std::nullopt;
+    if (useAutomatic)
+        return QString();
+    if (!list->currentItem())
+        return std::nullopt;
+    return list->currentItem()->data(Qt::UserRole).toString();
 }
 
 void DeckListPage::duplicateDeck(QListWidgetItem *item)

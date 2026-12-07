@@ -21,6 +21,7 @@ const QStringList kCatalogMigrations = {
 // Comandos com o prefixo "userdata." (o arquivo está anexado)
 const QStringList kUserMigrations = {
     QStringLiteral(":/vx/storage/migrations/user/001_usuario.sql"),
+    QStringLiteral(":/vx/storage/migrations/user/002_capa_do_deck.sql"),
 };
 
 // collection.db das versões até a 1.1.0 (catálogo e usuário juntos)
