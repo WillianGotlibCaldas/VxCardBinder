@@ -16,10 +16,13 @@ namespace vx::ui {
 namespace {
 
 constexpr int kTileWidth = 200;
-constexpr int kTileHeight = 300;
+constexpr int kTileHeight = 280; // proporção de uma carta (63 x 88 mm)
 constexpr int kMargin = 6;       // espaço entre blocos
 constexpr int kPadding = 10;
-constexpr int kCoverHeight = 200;
+constexpr int kInfoInset = 8;   // caixa de informações: distância da borda
+constexpr int kInfoPadding = 7;
+constexpr float kInfoOpacity = 0.50f;
+constexpr qreal kCoverScale = 0.90; // carta da capa: 10% menor que o bloco
 constexpr qreal kRadius = 14.0;
 
 // Caixa do deck sem cor e "Criar Deck": cinzas neutros do modo escuro
@@ -130,66 +133,70 @@ void DeckTileDelegate::paintDeckTile(QPainter *painter, const QStyleOptionViewIt
     painter->setBrush(QColor(0, 0, 0, 50));
     painter->drawRoundedRect(tile.translated(0, 3), kRadius, kRadius);
 
-    // Cores do deck (tipo elemental): uma cor ou duas divididas na diagonal;
-    // sem cor, o cinza neutro
+    QPainterPath tilePath;
+    tilePath.addRoundedRect(tile, kRadius, kRadius);
+
+    // Cores do deck (tipo elemental): uma cor ou duas divididas na diagonal.
+    // São o fundo do bloco, visível em volta da carta da capa.
     QList<QColor> colors;
     for (const QVariant &value : index.data(ColorsRole).toList())
         colors << elementColor(static_cast<domain::ElementType>(value.toInt()));
-    QColor border = kBoxBorder;
-    if (colors.isEmpty()) {
-        QLinearGradient box(tile.topLeft(), tile.bottomLeft());
-        box.setColorAt(0.0, hovered ? kBoxTop.lighter(125) : kBoxTop);
-        box.setColorAt(1.0, kBoxBottom);
-        painter->setBrush(box);
-    } else {
-        const QColor first = hovered ? colors.first().lighter(112) : colors.first();
-        const QColor second = colors.size() > 1 ? (hovered ? colors.at(1).lighter(112) : colors.at(1)) : first;
+    auto colorBrush = [&]() -> QBrush {
+        if (colors.isEmpty()) {
+            QLinearGradient box(tile.topLeft(), tile.bottomLeft());
+            box.setColorAt(0.0, hovered ? kBoxTop.lighter(125) : kBoxTop);
+            box.setColorAt(1.0, kBoxBottom);
+            return box;
+        }
+        const QColor first = colors.first();
+        const QColor second = colors.size() > 1 ? colors.at(1) : first;
         QLinearGradient box(tile.topLeft(), tile.bottomRight());
         box.setColorAt(0.0, first);
         box.setColorAt(0.47, first);
         box.setColorAt(0.53, second);
         box.setColorAt(1.0, second);
-        painter->setBrush(box);
-        border = colors.first().darker(160);
-    }
-    painter->setPen(QPen(selected ? option.palette.highlight().color() : border, selected ? 3.0 : 1.5));
-    painter->drawRoundedRect(tile, kRadius, kRadius);
-    if (!colors.isEmpty()) {
-        // Escurece embaixo: nome e contagem em branco seguem legíveis em
-        // cores claras (Elétrico, Incolor)
-        QLinearGradient shade(tile.topLeft(), tile.bottomLeft());
-        shade.setColorAt(0.0, QColor(0, 0, 0, 0));
-        shade.setColorAt(0.55, QColor(0, 0, 0, 40));
-        shade.setColorAt(1.0, QColor(0, 0, 0, 150));
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(shade);
-        painter->drawRoundedRect(tile, kRadius, kRadius);
-    }
+        return box;
+    };
 
-    // Capa: parte de cima da primeira carta (a arte), recortada
-    const QRectF cover(tile.left() + kPadding, tile.top() + kPadding, tile.width() - 2 * kPadding, kCoverHeight);
-    QPainterPath coverPath;
-    coverPath.addRoundedRect(cover, 8, 8);
+    // Fundo: as cores do deck (ou o cinza neutro)
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(colorBrush());
+    painter->drawPath(tilePath);
+
+    // Por cima, a carta da capa inteira, 10% menor que o bloco: as cores do
+    // deck aparecem em volta
     const QString imageUrl = index.data(CoverImageRole).toString();
     ImageCache::State state = ImageCache::State::Unavailable;
     const QPixmap pixmap = imageUrl.isEmpty() ? QPixmap() : m_images->pixmap(imageUrl, &state);
     if (!pixmap.isNull()) {
+        const QSizeF scaled = QSizeF(pixmap.size()).scaled(tile.size() * kCoverScale, Qt::KeepAspectRatio);
+        const QRectF target(tile.center().x() - scaled.width() / 2, tile.center().y() - scaled.height() / 2,
+                            scaled.width(), scaled.height());
+        QPainterPath cardPath;
+        cardPath.addRoundedRect(target, 8, 8);
         painter->save();
-        painter->setClipPath(coverPath);
-        const QSizeF scaled = QSizeF(pixmap.size()).scaled(QSizeF(cover.width(), 10000), Qt::KeepAspectRatio);
-        // A arte fica a ~12% do topo da carta
-        const QRectF target(cover.left(), cover.top() - scaled.height() * 0.10, scaled.width(), scaled.height());
+        painter->setClipPath(cardPath);
         painter->drawPixmap(target, pixmap, QRectF(pixmap.rect()));
+        if (hovered)
+            painter->fillRect(target, QColor(255, 255, 255, 22));
         painter->restore();
     } else {
-        painter->setBrush(QColor(255, 255, 255, 18));
-        painter->setPen(QPen(QColor(255, 255, 255, 90), 1.5, Qt::DashLine));
-        painter->drawPath(coverPath);
+        const QRectF placeholder = tile.adjusted(kPadding, kPadding + 40, -kPadding, -tile.height() / 2);
         painter->setPen(QColor(255, 255, 255, 160));
-        painter->drawText(cover, Qt::AlignCenter,
+        painter->drawText(placeholder, Qt::AlignCenter,
                           imageUrl.isEmpty() ? tr("Sem cartas")
                                              : (state == ImageCache::State::Loading ? tr("Carregando…") : QString()));
     }
+
+    // Borda: cor do deck escurecida ou cinza; seleção por cima
+    painter->setBrush(Qt::NoBrush);
+    if (selected)
+        painter->setPen(QPen(option.palette.highlight().color(), 3.0));
+    else if (!colors.isEmpty())
+        painter->setPen(QPen(colors.first().darker(160), 1.5));
+    else
+        painter->setPen(QPen(kBoxBorder, 1.5));
+    painter->drawPath(tilePath);
 
     // Opções (⋮): círculo escuro com três pontos, sobre a capa
     const QRectF button = menuButtonRect(option.rect);
@@ -208,7 +215,7 @@ void DeckTileDelegate::paintDeckTile(QPainter *painter, const QStyleOptionViewIt
 
     // Favorito: estrela dourada no canto oposto
     if (index.data(FavoriteRole).toBool()) {
-        const QRectF badge(cover.left() + 4, button.top(), button.width(), button.height());
+        const QRectF badge(tile.left() + kPadding + 4, button.top(), button.width(), button.height());
         painter->setPen(QPen(QColor(255, 255, 255, 120), 1.0));
         painter->setBrush(QColor(0, 0, 0, 140));
         painter->drawEllipse(badge);
@@ -224,34 +231,77 @@ void DeckTileDelegate::paintDeckTile(QPainter *painter, const QStyleOptionViewIt
         painter->drawPolygon(star);
     }
 
-    // Nome e contagem
-    const int count = index.data(CardCountRole).toInt();
+    // Informações sobre a carta: caixa na cor do app com 50% de opacidade,
+    // com nome, formato e contagem
     QFont nameFont = option.font;
     nameFont.setPointSize(nameFont.pointSize() + 2);
     nameFont.setBold(true);
     const QFontMetrics nameMetrics(nameFont);
-    const QRectF nameRect(cover.left(), cover.bottom() + 10, cover.width(), nameMetrics.height());
-    painter->setFont(nameFont);
-    painter->setPen(Qt::white);
-    painter->drawText(nameRect, Qt::AlignHCenter | Qt::AlignVCenter,
-                      nameMetrics.elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight,
-                                             static_cast<int>(nameRect.width())));
+    QFont smallFont = option.font;
+    smallFont.setPointSize(qMax(7, smallFont.pointSize() - 1));
+    const QFontMetrics smallMetrics(smallFont);
+    const qreal pillHeight = smallMetrics.height() + 6;
+    const qreal boxHeight = kInfoPadding + nameMetrics.height() + 6 + pillHeight + kInfoPadding;
+    const QRectF box(tile.left() + kInfoInset, tile.bottom() - kInfoInset - boxHeight, tile.width() - 2 * kInfoInset,
+                     boxHeight);
+    QColor boxColor = option.palette.window().color();
+    boxColor.setAlphaF(kInfoOpacity);
+    painter->setPen(QPen(QColor(255, 255, 255, 50), 1.0));
+    painter->setBrush(boxColor);
+    painter->drawRoundedRect(box, 10, 10);
 
+    // Texto com sombra: legível sobre artes claras
+    auto shadowedText = [painter](const QRectF &rect, int flags, const QString &text) {
+        painter->setPen(QColor(0, 0, 0, 190));
+        painter->drawText(rect.translated(1, 1), flags, text);
+        painter->setPen(Qt::white);
+        painter->drawText(rect, flags, text);
+    };
+
+    const QRectF nameRect(box.left() + kInfoPadding, box.top() + kInfoPadding, box.width() - 2 * kInfoPadding,
+                          nameMetrics.height());
+    painter->setFont(nameFont);
+    shadowedText(nameRect, Qt::AlignHCenter | Qt::AlignVCenter,
+                 nameMetrics.elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight,
+                                        static_cast<int>(nameRect.width())));
+
+    const int count = index.data(CardCountRole).toInt();
     const QVariant sizeData = index.data(DeckSizeRole);
     const int deckSize = sizeData.isValid() ? sizeData.toInt() : domain::kDeckSize;
     const QVariant exactData = index.data(ExactSizeRole);
     const bool exact = exactData.isValid() ? exactData.toBool() : true;
     const bool complete = exact ? count == deckSize : count >= deckSize;
-    const QRectF countRect(cover.left(), nameRect.bottom() + 6, cover.width(), option.fontMetrics.height() + 6);
-    const QString countText = exact ? tr("%1/%2 cartas").arg(count).arg(deckSize) : tr("%1 cartas").arg(count);
-    const qreal pillWidth = option.fontMetrics.horizontalAdvance(countText) + 20;
-    const QRectF pill(countRect.center().x() - pillWidth / 2, countRect.top(), pillWidth, countRect.height());
+    QString countText = exact ? tr("%1/%2 cartas").arg(count).arg(deckSize) : tr("%1 cartas").arg(count);
+    const QString formatText = index.data(FormatRole).toString();
+
+    // Formato (contorno) e contagem (verde quando completo), lado a lado
+    painter->setFont(smallFont);
+    const qreal gap = 6;
+    const qreal available = box.width() - 2 * kInfoPadding;
+    const qreal formatWidth = formatText.isEmpty() ? 0 : smallMetrics.horizontalAdvance(formatText) + 16;
+    const qreal formatSpace = formatText.isEmpty() ? 0 : formatWidth + gap;
+    // Sem espaço para os dois: a contagem perde a palavra "cartas"
+    if (formatSpace + smallMetrics.horizontalAdvance(countText) + 16 > available)
+        countText = exact ? QStringLiteral("%1/%2").arg(count).arg(deckSize) : QString::number(count);
+    const qreal countWidth = smallMetrics.horizontalAdvance(countText) + 16;
+    const qreal rowWidth = countWidth + formatSpace;
+    qreal x = box.center().x() - rowWidth / 2;
+    const qreal y = nameRect.bottom() + 6;
+    if (!formatText.isEmpty()) {
+        const QRectF formatPill(x, y, formatWidth, pillHeight);
+        painter->setPen(QPen(QColor(255, 255, 255, 170), 1.0));
+        painter->setBrush(QColor(0, 0, 0, 90));
+        painter->drawRoundedRect(formatPill, pillHeight / 2, pillHeight / 2);
+        painter->setPen(Qt::white);
+        painter->drawText(formatPill, Qt::AlignCenter, formatText);
+        x += formatWidth + gap;
+    }
+    const QRectF countPill(x, y, countWidth, pillHeight);
     painter->setPen(Qt::NoPen);
-    painter->setBrush(complete ? QColor(0x2E, 0x9E, 0x5B) : QColor(255, 255, 255, 40));
-    painter->drawRoundedRect(pill, pill.height() / 2, pill.height() / 2);
-    painter->setFont(option.font);
+    painter->setBrush(complete ? QColor(0x2E, 0x9E, 0x5B) : QColor(0, 0, 0, 120));
+    painter->drawRoundedRect(countPill, pillHeight / 2, pillHeight / 2);
     painter->setPen(Qt::white);
-    painter->drawText(pill, Qt::AlignCenter, countText);
+    painter->drawText(countPill, Qt::AlignCenter, countText);
 }
 
 } // namespace vx::ui

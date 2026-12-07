@@ -16,6 +16,7 @@ add_library(vx_ui STATIC
     deck_contents.h
     deck_contents.cpp
     deck_tile_delegate.h
+    wheel_step.h
     deck_tile_delegate.cpp
     image_cache.h
     image_cache.cpp

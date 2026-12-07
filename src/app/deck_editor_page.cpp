@@ -10,6 +10,7 @@
 #include "ui/deck_contents.h"
 #include "ui/image_cache.h"
 #include "ui/type_icon.h"
+#include "ui/wheel_step.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -86,6 +87,7 @@ QListView *makeCardGrid(vx::ui::CardDelegate *delegate, QWidget *parent)
     view->setUniformItemSizes(true);
     view->setSelectionMode(QAbstractItemView::SingleSelection);
     view->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    vx::ui::setWheelStep(view);
     view->setMouseTracking(true);
     delegate->setParent(view);
     view->setItemDelegate(delegate);
@@ -105,28 +107,7 @@ QLabel *boldLabel(const QString &text, QWidget *parent, int extraPoints = 0)
 // Nome do formato no seletor e nas mensagens
 QString formatName(vx::domain::DeckFormat format)
 {
-    using vx::domain::DeckFormat;
-    switch (format) {
-    case DeckFormat::Standard:
-        return QCoreApplication::translate("DeckEditorPage", "Padrão");
-    case DeckFormat::Expanded:
-        return QCoreApplication::translate("DeckEditorPage", "Expandido");
-    case DeckFormat::Pioneer:
-        return QStringLiteral("Pioneer");
-    case DeckFormat::Modern:
-        return QStringLiteral("Modern");
-    case DeckFormat::Legacy:
-        return QStringLiteral("Legacy");
-    case DeckFormat::Vintage:
-        return QStringLiteral("Vintage");
-    case DeckFormat::Pauper:
-        return QStringLiteral("Pauper");
-    case DeckFormat::Commander:
-        return QStringLiteral("Commander");
-    case DeckFormat::Unlimited:
-        break;
-    }
-    return QCoreApplication::translate("DeckEditorPage", "Livre");
+    return vx::domain::deckFormatName(format);
 }
 
 } // namespace

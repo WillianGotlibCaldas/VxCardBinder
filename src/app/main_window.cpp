@@ -14,6 +14,7 @@
 #include "ui/card_list_model.h"
 #include "ui/card_row_delegate.h"
 #include "ui/image_cache.h"
+#include "ui/wheel_step.h"
 
 #include <QAbstractButton>
 #include <QActionGroup>
@@ -118,6 +119,7 @@ MainWindow::MainWindow(const vx::foundation::LibraryInfo &library,
     m_view->setLayoutMode(QListView::Batched);
     m_view->setSelectionMode(QAbstractItemView::SingleSelection);
     m_view->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    vx::ui::setWheelStep(m_view);
     m_view->setMouseTracking(true);
     m_gridDelegate = new vx::ui::CardDelegate(images, m_view);
     m_rowDelegate = new vx::ui::CardRowDelegate(images, m_view);

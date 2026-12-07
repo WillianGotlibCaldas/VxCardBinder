@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QVariant>
@@ -70,7 +71,7 @@ QList<domain::DeckSummary> DeckRepository::listDecks() const
     if (!query.exec(QStringLiteral(
             "SELECT d.id, d.name, d.cover_card_id, d.updated_at,"
             "       COALESCE((SELECT SUM(c.quantity) FROM deck_cards c WHERE c.deck_id = d.id), 0),"
-            "       d.favorite, d.format, d.color1, d.color2"
+            "       d.favorite, d.format, d.color1, d.color2, d.cover_manual"
             " FROM decks d ORDER BY d.favorite DESC, d.updated_at DESC, d.id DESC"))) {
         m_lastError = query.lastError().text();
         return decks;
@@ -84,6 +85,7 @@ QList<domain::DeckSummary> DeckRepository::listDecks() const
         deck.cardCount = query.value(4).toInt();
         deck.favorite = query.value(5).toBool();
         deck.format = domain::deckFormatFromKey(query.value(6).toString());
+        deck.coverManual = query.value(9).toBool();
         for (int column : {7, 8}) {
             domain::ElementType color;
             if (domain::elementFromKey(query.value(column).toString(), &color) && !deck.colors.contains(color))
@@ -125,6 +127,28 @@ bool DeckRepository::setColors(qint64 deckId, const QList<domain::ElementType> &
     return true;
 }
 
+bool DeckRepository::setCover(qint64 deckId, const QString &cardId)
+{
+    QSqlQuery query(m_db);
+    if (cardId.isEmpty()) {
+        // Automática: a primeira carta que entrou no deck
+        query.prepare(QStringLiteral(
+            "UPDATE decks SET cover_manual = 0,"
+            " cover_card_id = (SELECT c.card_id FROM deck_cards c WHERE c.deck_id = decks.id"
+            "                  ORDER BY c.position, c.card_id LIMIT 1)"
+            " WHERE id = :id"));
+    } else {
+        query.prepare(QStringLiteral("UPDATE decks SET cover_card_id = :cover, cover_manual = 1 WHERE id = :id"));
+        query.bindValue(QStringLiteral(":cover"), cardId);
+    }
+    query.bindValue(QStringLiteral(":id"), deckId);
+    if (!query.exec()) {
+        m_lastError = query.lastError().text();
+        return false;
+    }
+    return true;
+}
+
 bool DeckRepository::setFavorite(qint64 deckId, bool favorite)
 {
     QSqlQuery query(m_db);
@@ -152,8 +176,8 @@ qint64 DeckRepository::duplicateDeck(qint64 deckId, const QString &name)
 
     QSqlQuery query(m_db);
     query.prepare(QStringLiteral(
-        "INSERT INTO decks (name, cover_card_id, format, color1, color2)"
-        " SELECT :name, cover_card_id, format, color1, color2 FROM decks WHERE id = :id"));
+        "INSERT INTO decks (name, cover_card_id, cover_manual, format, color1, color2)"
+        " SELECT :name, cover_card_id, cover_manual, format, color1, color2 FROM decks WHERE id = :id"));
     query.bindValue(QStringLiteral(":name"), name);
     query.bindValue(QStringLiteral(":id"), deckId);
     if (!query.exec())
@@ -304,6 +328,7 @@ bool DeckRepository::saveCards(qint64 deckId, const domain::DeckQuantities &card
         "INSERT INTO deck_cards (deck_id, card_id, variant, quantity, position)"
         " VALUES (:deck, :card, :variant, :quantity, :position)"));
     QString cover;
+    QSet<QString> savedIds;
     for (int position = 0; position < keys.size(); ++position) {
         QString cardId;
         int variant = 0;
@@ -311,6 +336,7 @@ bool DeckRepository::saveCards(qint64 deckId, const domain::DeckQuantities &card
             continue;
         if (cover.isEmpty())
             cover = cardId;
+        savedIds.insert(cardId);
         query.bindValue(QStringLiteral(":deck"), deckId);
         query.bindValue(QStringLiteral(":card"), cardId);
         query.bindValue(QStringLiteral(":variant"), variant);
@@ -320,9 +346,23 @@ bool DeckRepository::saveCards(qint64 deckId, const domain::DeckQuantities &card
             return fail(query);
     }
 
+    // Capa escolhida pelo usuário fica enquanto a carta estiver no deck;
+    // senão volta a ser automática (a primeira carta)
+    bool manual = false;
+    query.prepare(QStringLiteral("SELECT cover_card_id, cover_manual FROM decks WHERE id = :id"));
+    query.bindValue(QStringLiteral(":id"), deckId);
+    if (!query.exec())
+        return fail(query);
+    if (query.next() && query.value(1).toBool() && savedIds.contains(query.value(0).toString())) {
+        cover = query.value(0).toString();
+        manual = true;
+    }
+
     query.prepare(QStringLiteral(
-        "UPDATE decks SET cover_card_id = :cover, updated_at = datetime('now') WHERE id = :id"));
+        "UPDATE decks SET cover_card_id = :cover, cover_manual = :manual, updated_at = datetime('now')"
+        " WHERE id = :id"));
     query.bindValue(QStringLiteral(":cover"), cover.isEmpty() ? QVariant() : QVariant(cover));
+    query.bindValue(QStringLiteral(":manual"), manual ? 1 : 0);
     query.bindValue(QStringLiteral(":id"), deckId);
     if (!query.exec())
         return fail(query);

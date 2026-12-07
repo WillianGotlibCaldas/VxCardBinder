@@ -454,6 +454,49 @@ private slots:
         QCOMPARE(count.value(0).toInt(), 0);
     }
 
+    void chosenCoverStaysWhileCardIsInDeck()
+    {
+        storage::DeckRepository repo(m_db.connection());
+        const qint64 deck = repo.createDeck(QStringLiteral("Capa"));
+        const QString energy = domain::ownedKey(QStringLiteral("sve-1"), domain::VariantNormal);
+        const QString pikachu = domain::ownedKey(QStringLiteral("sv8-57"), domain::VariantHolo);
+        const QString greninja = domain::ownedKey(QStringLiteral("swsh6-36"), domain::VariantNormal);
+        auto summaryOf = [&repo](qint64 id) {
+            for (const domain::DeckSummary &d : repo.listDecks()) {
+                if (d.id == id)
+                    return d;
+            }
+            return domain::DeckSummary{};
+        };
+        QVERIFY(repo.saveCards(deck, {{energy, 10}, {pikachu, 3}}, {pikachu, energy}));
+        QVERIFY(!summaryOf(deck).coverManual);
+
+        // Escolhida: fica mesmo com outra carta entrando antes
+        QVERIFY2(repo.setCover(deck, QStringLiteral("sve-1")), qPrintable(repo.lastError()));
+        QCOMPARE(summaryOf(deck).coverCardId, QStringLiteral("sve-1"));
+        QVERIFY(summaryOf(deck).coverManual);
+        QVERIFY(repo.saveCards(deck, {{greninja, 1}, {energy, 10}, {pikachu, 3}}, {greninja, pikachu, energy}));
+        QCOMPARE(summaryOf(deck).coverCardId, QStringLiteral("sve-1"));
+
+        // Duplicar copia a escolha
+        const qint64 copy = repo.duplicateDeck(deck, QStringLiteral("Capa 2"));
+        QVERIFY(copy > 0);
+        QCOMPARE(summaryOf(copy).coverCardId, QStringLiteral("sve-1"));
+        QVERIFY(summaryOf(copy).coverManual);
+
+        // A carta saiu do deck: volta a ser automática (a primeira)
+        QVERIFY(repo.saveCards(deck, {{greninja, 1}, {pikachu, 3}}, {greninja, pikachu}));
+        QCOMPARE(summaryOf(deck).coverCardId, QStringLiteral("swsh6-36"));
+        QVERIFY(!summaryOf(deck).coverManual);
+
+        // Voltar para automática pelo setter
+        QVERIFY(repo.setCover(deck, QStringLiteral("sv8-57")));
+        QCOMPARE(summaryOf(deck).coverCardId, QStringLiteral("sv8-57"));
+        QVERIFY(repo.setCover(deck, QString()));
+        QCOMPARE(summaryOf(deck).coverCardId, QStringLiteral("swsh6-36"));
+        QVERIFY(!summaryOf(deck).coverManual);
+    }
+
     void cardTypesMergeLanguages()
     {
         storage::CatalogRepository catalog(m_db.connection());
