@@ -7,6 +7,13 @@ abertura depois de cada atualização, com a seção da versão instalada em
 destaque. Os itens são em Markdown.
 -->
 
+## 1.2.3
+
+* Nova capa dos decks: a carta da capa aparece inteira no bloco, sobre as cores escolhidas para o deck, com o nome, o formato e a contagem de cartas numa caixa por cima.
+* O formato do deck (Padrão, Expandido ou Livre; em Magic, também Pioneer, Modern e os demais) aparece no bloco da lista de decks.
+* Escolha da carta da capa: no menu ⋮ do deck, "Carta da capa…" mostra as cartas do deck para escolher. A escolha fica enquanto a carta estiver no deck, e "Automática" volta a usar a primeira carta.
+* Rolagem mais suave com a roda do mouse nas grades de cartas e na lista de decks.
+
 ## 1.2.2
 
 * Nova aba Curva na análise dos decks de Magic: custo médio de mana, mediana, perfil da curva (agressiva, midrange ou controle), gráficos de mágicas e de criaturas por custo, chance de ter os terrenos no turno e custo médio por tipo. O Resumo mostra o custo médio de mana do deck.
